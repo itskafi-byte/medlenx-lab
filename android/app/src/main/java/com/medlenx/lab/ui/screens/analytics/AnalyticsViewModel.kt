@@ -60,6 +60,12 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
     private val prescriptionDao = app.graph.database.prescriptionDao()
     private val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
     fun exportUid(): String = currentUid
+    /** Manager workspace is distinct from personal analytics and requires a verified session. */
+    fun verifiedTeamCompany(): String? = app.graph.deviceState.memberSession.value?.takeIf {
+        it.uid == currentUid && it.active && it.role == com.medlenx.lab.data.model.UserRole.AM_ASM &&
+            FirebaseAuth.getInstance().currentUser?.uid == currentUid
+    }?.companyId
+    fun scopedTeamAudits(company: String, mpo: String?) = prescriptionDao.observeScopedTeamAudits(currentUid, company, mpo)
 
     /** The global filter bar's dimensions. Null dimensions contribute no clause. */
     var filters by mutableStateOf(FilterState.None)

@@ -101,6 +101,12 @@ data class PrescriptionEntity(
     // their non-empty scan UUID here for a per-user uniqueness constraint.
     @ColumnInfo(name = "restore_scan_id") val restoreScanId: String? = null,
     @ColumnInfo(name = "company_id", defaultValue = "''") val companyId: String = "",
+    @ColumnInfo(name = "manager_uid", defaultValue = "''") val managerUid: String = "",
+    @ColumnInfo(name = "creator_uid", defaultValue = "''") val creatorUid: String = "",
+    @ColumnInfo(name = "creator_name", defaultValue = "''") val creatorName: String = "",
+    @ColumnInfo(name = "creator_territory", defaultValue = "''") val creatorTerritory: String = "",
+    @ColumnInfo(name = "geo_district", defaultValue = "''") val geoDistrict: String = "",
+    @ColumnInfo(name = "territory_verdict", defaultValue = "'UNKNOWN'") val territoryVerdict: String = "UNKNOWN",
     @ColumnInfo(name = "sync_status", defaultValue = "'LOCAL_ONLY'") val syncStatus: String = "LOCAL_ONLY",
     @ColumnInfo(name = "rx_no") val rxNo: String,
     @ColumnInfo(name = "image_path") val imagePath: String,
@@ -193,6 +199,9 @@ data class OfficerProfileEntity(
     val division: String,
     val territory: String,
     val portfolio: String,
+    @ColumnInfo(name = "manager_uid", defaultValue = "''") val managerUid: String = "",
+    @ColumnInfo(name = "manager_name", defaultValue = "''") val managerName: String = "",
+    @ColumnInfo(name = "zone", defaultValue = "''") val zone: String = "",
 )
 
 /** Monthly brand target; vision-model hits on these brands become KPI progress. */
@@ -229,6 +238,18 @@ data class DoctorVisitEntity(
     @ColumnInfo(name = "doctor_name") val doctorName: String,
     @ColumnInfo(name = "mr_id") val mrId: String,
     @ColumnInfo(name = "visited_at") val visitedAt: Long,
+    @ColumnInfo(name = "company_id", defaultValue = "''") val companyId: String = "",
+    @ColumnInfo(name = "cloud_id", defaultValue = "''") val cloudId: String = "",
+    @ColumnInfo(name = "manager_uid", defaultValue = "''") val managerUid: String = "",
+    @ColumnInfo(name = "specialty", defaultValue = "''") val specialty: String = "",
+    @ColumnInfo(name = "session", defaultValue = "''") val session: String = "",
+    @ColumnInfo(name = "detailed_brands", defaultValue = "''") val detailedBrands: String = "",
+    @ColumnInfo(name = "samples_distributed", defaultValue = "''") val samplesDistributed: String = "",
+    @ColumnInfo(name = "literature_left", defaultValue = "0") val literatureLeft: Boolean = false,
+    @ColumnInfo(name = "competitor_notes", defaultValue = "''") val competitorNotes: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    @ColumnInfo(name = "sync_status", defaultValue = "'LOCAL_ONLY'") val syncStatus: String = "LOCAL_ONLY",
 )
 
 /** Misidentification reports queued for the handwriting retraining pipeline. */
@@ -500,4 +521,133 @@ data class DeletedScanTombstone(
     @ColumnInfo(name = "user_id") val userId: String,
     @ColumnInfo(name = "company_id") val companyId: String,
     @ColumnInfo(name = "scan_id") val scanId: String,
+)
+
+
+/** Field and supervisor records. Access must be scoped by the verified account. */
+@Entity(tableName = "pharmacy_visits")
+data class PharmacyVisitEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Long = 0,
+    @ColumnInfo(name = "cloud_id") val cloudId: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "pharmacy_name") val pharmacyName: String,
+    @ColumnInfo(name = "chemist_name") val chemistName: String,
+    @ColumnInfo(name = "territory") val territory: String,
+    @ColumnInfo(name = "district") val district: String,
+    @ColumnInfo(name = "lat") val lat: Double?,
+    @ColumnInfo(name = "lng") val lng: Double?,
+    @ColumnInfo(name = "stock_status") val stockStatus: String,
+    @ColumnInfo(name = "out_of_stock_brands") val outOfStockBrands: String,
+    @ColumnInfo(name = "fast_moving_competitor") val fastMovingCompetitor: String,
+    @ColumnInfo(name = "order_amount_bdt") val orderAmountBdt: Double,
+    @ColumnInfo(name = "notes") val notes: String,
+    @ColumnInfo(name = "visited_at") val visitedAt: Long,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "daily_call_reports")
+data class DailyCallReportEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Long = 0,
+    @ColumnInfo(name = "cloud_id") val cloudId: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "report_date") val reportDate: String,
+    @ColumnInfo(name = "morning_doctor_calls") val morningDoctorCalls: Int,
+    @ColumnInfo(name = "evening_doctor_calls") val eveningDoctorCalls: Int,
+    @ColumnInfo(name = "pharmacy_visits_count") val pharmacyVisitsCount: Int,
+    @ColumnInfo(name = "rx_scanned_count") val rxScannedCount: Int,
+    @ColumnInfo(name = "orders_booked_bdt") val ordersBookedBdt: Double,
+    @ColumnInfo(name = "market_feedback") val marketFeedback: String,
+    @ColumnInfo(name = "status") val status: String,
+    @ColumnInfo(name = "asm_feedback") val asmFeedback: String,
+    @ColumnInfo(name = "submitted_at") val submittedAt: Long?,
+    @ColumnInfo(name = "reviewed_at") val reviewedAt: Long?,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "mpo_target_allocations")
+data class MpoTargetAllocationEntity(
+    @PrimaryKey @ColumnInfo(name = "id") val id: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "mpo_uid") val mpoUid: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "month") val month: String,
+    @ColumnInfo(name = "daily_rx_target") val dailyRxTarget: Int,
+    @ColumnInfo(name = "monthly_rx_target") val monthlyRxTarget: Int,
+    @ColumnInfo(name = "brand_targets_json") val brandTargetsJson: String,
+    @ColumnInfo(name = "updated_by") val updatedBy: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "joint_fieldwork")
+data class JointFieldworkEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Long = 0,
+    @ColumnInfo(name = "cloud_id") val cloudId: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "mpo_uid") val mpoUid: String,
+    @ColumnInfo(name = "mpo_name") val mpoName: String,
+    @ColumnInfo(name = "date") val date: String,
+    @ColumnInfo(name = "territory") val territory: String,
+    @ColumnInfo(name = "doctors_visited") val doctorsVisited: String,
+    @ColumnInfo(name = "pitch_rating") val pitchRating: Int,
+    @ColumnInfo(name = "discipline_rating") val disciplineRating: Int,
+    @ColumnInfo(name = "coaching_notes") val coachingNotes: String,
+    @ColumnInfo(name = "action_items") val actionItems: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "asm_issues")
+data class AsmIssueEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Long = 0,
+    @ColumnInfo(name = "cloud_id") val cloudId: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "related_mpo_uid") val relatedMpoUid: String,
+    @ColumnInfo(name = "category") val category: String,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "account_or_depot_name") val accountOrDepotName: String,
+    @ColumnInfo(name = "details") val details: String,
+    @ColumnInfo(name = "priority") val priority: String,
+    @ColumnInfo(name = "status") val status: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "team_meetings")
+data class TeamMeetingEntity(
+    @PrimaryKey(autoGenerate = true) @ColumnInfo(name = "id") val id: Long = 0,
+    @ColumnInfo(name = "cloud_id") val cloudId: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "meeting_type") val meetingType: String,
+    @ColumnInfo(name = "date") val date: String,
+    @ColumnInfo(name = "attendee_mpo_uids_json") val attendeeMpoUidsJson: String,
+    @ColumnInfo(name = "new_product_launches") val newProductLaunches: String,
+    @ColumnInfo(name = "promo_materials_distributed") val promoMaterialsDistributed: String,
+    @ColumnInfo(name = "strategy_notes") val strategyNotes: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "sync_status") val syncStatus: String,
+)
+
+@Entity(tableName = "team_members_cache", primaryKeys = ["uid", "company", "manager_uid"])
+data class TeamMemberCacheEntity(
+    @ColumnInfo(name = "uid") val uid: String,
+    @ColumnInfo(name = "company") val company: String,
+    @ColumnInfo(name = "manager_uid") val managerUid: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    @ColumnInfo(name = "employee_id") val employeeId: String,
+    @ColumnInfo(name = "territory") val territory: String,
+    @ColumnInfo(name = "district") val district: String,
+    @ColumnInfo(name = "avatar_id") val avatarId: String,
+    @ColumnInfo(name = "daily_rx_target") val dailyRxTarget: Int,
+    @ColumnInfo(name = "active") val active: Boolean,
+    @ColumnInfo(name = "last_active_at") val lastActiveAt: Long?,
 )

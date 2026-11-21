@@ -24,6 +24,7 @@ INSERT INTO scanned_medicines VALUES(1,'Brand'),(2,'Brand'),(3,'Brand');
 INSERT INTO doctor_targets VALUES(7,'alice','Dr A','General',5);
 INSERT INTO doctor_visits VALUES(1,'alice',7),(2,'alice',7),(3,'bob',7);
 ''')
+db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 # Exercise the actual shipped migration SQL on a v12-style database.
 migration = (root/'data/local/Migrations.kt').read_text().split('val MIGRATION_12_13',1)[1].split('/**',1)[0]
 for stmt in re.findall(r'db\.execSQL\("([^"]+)"\)', migration): db.execute(stmt)

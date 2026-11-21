@@ -8,7 +8,8 @@ MedLenX Lab is an Android prescription-audit prototype for reviewing medicine li
 - MedLenX VL-assisted extraction with editable doctor, medicine and location review before saving.
 - Automatic location permission and GPS/EXIF detection with district and best-effort upazila/territory fill; manual edits remain available.
 - Room-based local records, bundled medicine catalogue, offline capture queue and background synchronization of verified results.
-- Analytics, prescription audit, drug information, team activity, profile settings and exports.
+- Role-split daily field work, supervisor dashboard, team analytics and CSV/PDF exports [downloadable table and printable summary files].
+- Analytics, prescription audit, drug information, team activity and profile settings.
 
 The app sends one resized full prescription image through MedLenX VL to its routing service (OpenRouter) and selected model provider. Structured results may be shared with approved members of the same company; prescription photos are not uploaded by the scan sync worker. AI output must be reviewed by a person and is not a clinical diagnosis.
 
@@ -16,7 +17,7 @@ The app sends one resized full prescription image through MedLenX VL to its rout
 
 1. Open `android/` in Android Studio and install the Android SDK required by the Gradle configuration (currently compile SDK 37).
 2. Configure `android/local.properties` or environment variables: `MEDLENX_VL_API_KEY` for scanning (the legacy `OPENROUTER_API_KEY` is also accepted), `FIREBASE_API_KEY`, `FIREBASE_APP_ID`, and `FIREBASE_PROJECT_ID` for Firebase. `MAPBOX_ACCESS_TOKEN` is optional. Android Studio normally configures `sdk.dir`.
-3. Configure Firebase Authentication and Firestore, deploy [`android/firebase/firestore.rules`](android/firebase/firestore.rules), and arrange administrator-approved company membership before testing team sync. See [`android/README.md`](android/README.md) for project-specific setup.
+3. Configure Firebase Authentication [account sign-in] and Firestore [cloud document database], then follow the [Firestore administration guide](FIRESTORE_ADMIN_AND_SCHEMA_GUIDE.md) to test and coordinate the rules [server permissions], indexes [query structures], and manually approved membership. They have not been deployed or emulator-tested here.
 4. Build and run from Android Studio or, from `android/`, run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`). The app's Gradle task checks for required bundled datasets.
 
 The current source requests `google/gemma-4-31b-it:free` through MedLenX VL; on failure it waits 2.5 seconds and retries once with `nvidia/nemotron-3.5-super-vl:free`. The delay does not guarantee rate-limit recovery. Availability, multimodal support and account access for either model have not been verified. The same prescription image is sent again on fallback. The key is embedded in the APK and can be extracted: use an expendable restricted key for local prototypes, and a secure backend before public distribution. Review privacy and provider data policies, since masking the output does not remove patient details from the image sent to the provider. Redact sensitive information before sharing logs.
@@ -27,9 +28,25 @@ Compose screens and ViewModels use a manually wired `AppGraph`, repositories, Ro
 
 The bundled medicine catalogue is imported into Room. Search uses a Room-managed FTS4 external-content index over brand, generic, company and type, with Porter tokenization and token-prefix `MATCH`. Migration 16→17 builds the index and 17→18 adds 2/3/4-character prefix indexes by rebuilding it; enrichment uses a separate in-memory matcher. Prefix search differs from arbitrary substring search, and performance has not been benchmarked. See the [defense guide](PROJECT_DEFENSE_AND_README.md) for the full flow, code index, exact core imports, known limitations, technical Q&A and step-by-step development guide.
 
+## Dual-role workflows
+
+An MPO [medical promotion officer] gets Scan, Field / DCR [daily call report], Analytics and Hub. Morning/evening doctor calls, pharmacy visits with stock, competitor and order information, and end-of-day reports are saved locally; an AM/ASM [area manager or area sales manager] can review reports. An AM/ASM gets Team, Manage, Analytics and Hub: a roster, dashboard, team feed, coordinate map, off-territory alerts, MPO detail, target allocation, joint fieldwork, issues and meetings. Supervisor analytics uses the active locally cached assigned roster and offers All My MPOs or one MPO, with charts, leaderboard and CSV/PDF exports for the last 30 days; recent prescriptions show up to 20 scoped records across all dates. The requested 6–12-person roster is an example, not an enforced size.
+
+Settings has a two-role designation dropdown [local presentation choice]. Cloud access requires server-confirmed `users/{uid}.companyId` and active `members/{uid}` with exact `role` and assignment; changing Settings never grants permissions. The shell prevents a verified AM/ASM from entering Scan, and the checked-in Firestore rules independently deny AM/ASM scan creation. An administrator must manually add the explicit `MPO` role to existing MPO memberships. See the [admin guide](FIRESTORE_ADMIN_AND_SCHEMA_GUIDE.md) for sign-up-first steps.
+
+Room v19 [the local database schema version] adds field records, team roster and capture attribution/geo fields through `MIGRATION_18_19` [a database upgrade], retaining earlier migrations and FTS4 [the local full-text search engine]. `FieldSyncWorker` [background field synchronization] and its scheduler use account-scoped, network-constrained work and server-confirmed membership. Unassigned-manager doctor calls, pharmacy visits and DCRs are `LOCAL_ONLY` [stored only on this device] and never automatically rerouted or uploaded. Scan and field snapshots retain their original company and supervisor.
+
+## Known limitations
+
+- Duplicate approval is local; cross-device duplicate-override propagation is not implemented. Restored scans lose duplicate linkage, affecting metrics on another device. Local deletion uses a device tombstone [restore-suppression marker], not cloud deletion, and keeps photos.
+- A pending field record whose supervisor was reassigned may be skipped by the worker while still blocking sign-out. Resolve pending work before reassignment and retain local data. Unroutable scan rows may remain pending but do not block sign-out.
+- The supervisor roster is the latest successful server refresh, not an instantaneous push [automatic live update]. Historical records with no `managerUid` remain owner-only under the checked-in rules unless an administrator explicitly reviews and backfills them. Previously attributed records retain their original supervisor.
+- The 30-item team feed is not complete history. Map locations and territory verdicts are approximate and optional; only valid coordinates are plotted. Leaderboard doctor names/specialties can collide. Supervisor CSV/PDF and charts use a 30-day window; recent prescriptions are not date-limited; missing company identification makes market share unavailable.
+- The v19 source, rules, indexes and emulator cases need Android compilation, migration/device tests and emulator security tests before any production deployment. No live validation has been performed in this environment.
+
 ## Technical debt roadmap
 
-The proposed roadmap includes content-addressable IDs with an explicit conflict policy, an encrypted vault with an independently retained and recoverable backup, and an on-device PII redaction layer. None is implemented. Hash-based IDs still need atomic writes and privacy review; encryption on the same device alone cannot survive a wipe; and text detection alone cannot guarantee PII redaction. See the [defense guide](PROJECT_DEFENSE_AND_README.md#6-architectural-weaknesses-and-technical-debt-roadmap) for the design caveats.
+The proposed roadmap includes content-addressable IDs with an explicit conflict policy, an encrypted vault with an independently retained and recoverable backup, and an on-device PII redaction layer. None is implemented. Hash-based IDs still need atomic writes and privacy review; encryption on the same device alone cannot survive a wipe; and text detection alone cannot guarantee PII redaction. See the [defense guide](PROJECT_DEFENSE_AND_README.md#5-architectural-weaknesses-and-future-roadmap) for the design caveats.
 
 ## Validation status
 

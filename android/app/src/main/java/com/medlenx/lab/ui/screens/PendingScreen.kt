@@ -20,6 +20,10 @@ fun PendingScreen(destination: Destination, modifier: Modifier = Modifier) {
         SectionHeader(title = destination.label)
         Text(
             text = when (destination) {
+                Destination.FieldWork -> "Field workflow is being prepared."
+                Destination.AsmDashboard -> "Team dashboard is coming in Batch 2B."
+                Destination.AsmOps -> "Team management is coming in Batch 2B."
+                is Destination.MpoDetail -> "MPO detail is coming in Batch 2B."
                 Destination.Scan -> "Scan flow — Step 3 (capture, viewer, laser scan) and Step 4 (verification)."
                 Destination.Analytics -> "Analytics — Step 5 (hero, filters, KPIs, charts, live scans) and Step 6 (Rx audit)."
                 Destination.Hub -> "Pharma Intelligence Hub — Step 7 (drug index, TRIPS, news, jobs, health days)."

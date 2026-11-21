@@ -31,6 +31,7 @@ import com.medlenx.lab.ui.theme.MlxType
 @Composable
 fun MlxBottomNav(
     selected: Destination?,
+    isAsm: Boolean = false,
     onSelect: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -42,13 +43,13 @@ fun MlxBottomNav(
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Destination.bottomBar.forEach { dest ->
+        (if (isAsm) Destination.asmBottomBar else Destination.mpoBottomBar).forEach { dest ->
             val active = dest == selected
             val color = when (dest) {
                 Destination.Scan -> Color(0xFF0EA5E9)
                 Destination.Analytics -> Color(0xFF8B5CF6)
                 Destination.Hub -> Color(0xFF10B981)
-                Destination.Team -> Color(0xFFF59E0B)
+                Destination.Team, Destination.AsmDashboard, Destination.FieldWork, Destination.AsmOps -> Color(0xFFF59E0B)
                 else -> Mlx.Text500
             }
             Box(

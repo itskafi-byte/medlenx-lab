@@ -1140,6 +1140,8 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         totalMedicines = corrected.medicines.size,
                         mrId = repId,
                         duplicateOf = match?.id,
+                        geoDistrict = geo.pinnedDistrict,
+                        territoryVerdict = if (geo.offTerritory) "OFF_TERRITORY" else if (geo.verdictReason == "Within assigned territory") "IN_TERRITORY" else "UNKNOWN",
                         offTerritory = geo.offTerritory,
                         territoryNote = geo.verdictReason.takeIf { it.isNotBlank() },
                         lat = geo.lat,

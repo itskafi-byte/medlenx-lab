@@ -1,0 +1,167 @@
+package com.medlenx.lab.ui.screens.asm
+
+import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.medlenx.lab.data.export.AnalyticsExportManager
+import com.medlenx.lab.data.local.CompanyShareRow
+import com.medlenx.lab.data.local.MostPrescribedRow
+import com.medlenx.lab.data.local.ScanExportRow
+import com.medlenx.lab.data.local.TopBrandRow
+import com.medlenx.lab.data.repo.AnalyticsMetrics
+import com.medlenx.lab.data.repo.MedicineMatcher
+import com.medlenx.lab.ui.components.MlxCard
+import com.medlenx.lab.ui.screens.analytics.AnalyticsViewModel
+import com.medlenx.lab.ui.screens.analytics.MostPrescribedBarChart
+import com.medlenx.lab.ui.screens.analytics.ShareOfVoiceDonut
+import com.medlenx.lab.ui.screens.analytics.centreSoV
+import com.medlenx.lab.ui.screens.analytics.toBarData
+import com.medlenx.lab.ui.screens.analytics.toDonutData
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** All widgets and exports derive from the same tenant/manager/roster-scoped snapshot. */
+@Composable
+fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel) {
+    val session by vm.membership.collectAsState()
+    val company = vm.verifiedCompany()
+    if (company == null || session == null || analytics.verifiedTeamCompany() != company) { Text("Verified supervisor membership required."); return }
+    val team by remember(company, vm.uid) { vm.dao.team(vm.uid, company) }.collectAsState(initial = emptyList())
+    var selected by remember(company) { mutableStateOf("") }
+    val flow = remember(company, selected) { analytics.scopedTeamAudits(company, selected.takeIf { it.isNotBlank() }) }
+    val fetched by flow.collectAsState(initial = emptyList())
+    val assigned = team.map { it.uid }.toSet()
+    LaunchedEffect(assigned, selected) { if (selected.isNotBlank() && selected !in assigned) selected = "" }
+    // Protect against a stale Flow emission during a scope/roster transition.
+    val events = fetched.filter { e -> e.prescription.userId == vm.uid && e.prescription.companyId == company &&
+        e.prescription.managerUid == vm.uid && e.prescription.creatorUid in assigned &&
+        (selected.isBlank() || e.prescription.creatorUid == selected) && e.prescription.syncStatus == "UPLOADED" &&
+        (e.prescription.duplicateOf == null || e.prescription.duplicateApproved) }
+    val profile by remember(vm.uid) { vm.graph.profileDao.observe(vm.uid) }.collectAsState(initial = null)
+    var ownCompany by remember(company) { mutableStateOf("") }
+    LaunchedEffect(profile?.company, company) {
+        val own = MedicineMatcher.resolveOwnCompany(profile?.company)
+        ownCompany = if (own.confirmed) vm.graph.database.manufacturerAliasDao().canonicalFor(own.name) ?: own.name else ""
+    }
+    val now = System.currentTimeMillis(); val span = 30L * 24 * 60 * 60 * 1000
+    val month = events.filter { it.prescription.createdAt >= now - span && it.prescription.createdAt <= now }
+    val previous = events.filter { it.prescription.createdAt >= now - 2 * span && it.prescription.createdAt < now - span }
+    val items = month.flatMap { it.medicines }
+    val previousItems = previous.flatMap { it.medicines }
+    fun isOwn(name: String?) = ownCompany.isNotBlank() && MedicineMatcher.sameCompany(name, ownCompany)
+    val brands = items.filter { it.brandName.isNotBlank() }.groupBy { Triple(it.brandName, it.generic, it.companyName) }
+        .map { (key, value) -> MostPrescribedRow(key.first, key.second, key.third, value.count()) }
+        .sortedByDescending { it.captureCount }.take(8)
+    val companyRows = items.mapNotNull { it.companyName?.takeIf { name -> name.isNotBlank() } }
+        .groupingBy { it }.eachCount().map { CompanyShareRow(it.key, it.value) }.sortedByDescending { it.count }
+    val bar = AnalyticsMetrics.mostPrescribed(brands)
+    val shares = AnalyticsMetrics.companyShare(companyRows)
+    val ownCount = items.count { isOwn(it.companyName) }
+    val dayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val top = brands.firstOrNull()?.let { TopBrandRow(it.brandName, it.companyName, it.captureCount) }
+    val doctors = month.map { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
+        .filter { it.first.isNotBlank() }.toSet().size
+    val allDoctors = events.map { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
+        .filter { it.first.isNotBlank() }.toSet().size
+    val kpis = AnalyticsMetrics.dashboardKpis(
+        totalToday = events.count { it.prescription.createdAt >= dayStart && it.prescription.createdAt <= now },
+        totalWeek = events.count { it.prescription.createdAt >= now - 7L * 24 * 60 * 60 * 1000 && it.prescription.createdAt <= now },
+        totalMonth = month.count(), totalAll = events.count(), scansCur = month.count(), scansPrev = previous.count(),
+        itemsTotal = items.count(), ownCount = ownCount, prevItems = previousItems.count(),
+        prevOwn = previousItems.count { isOwn(it.companyName) }, topBrand = top, activeDoctors = doctors,
+        totalDoctors = allDoctors, ownCompanyName = ownCompany)
+    val leaders = month.filter { it.prescription.doctorName.isNotBlank() }
+        .groupBy { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
+        .values.sortedByDescending { it.count() }
+    val context = LocalContext.current; val scope = rememberCoroutineScope()
+    val scopeName = if (selected.isBlank()) "All My MPOs" else team.firstOrNull { it.uid == selected }?.displayName ?: "Unavailable MPO"
+    val exportRows = month.flatMap { e ->
+        val rx = e.prescription
+        if (e.medicines.isEmpty()) listOf(ScanExportRow(rx.createdAt, rx.doctorName, rx.doctorSpecialty, "", ""))
+        else e.medicines.map { med -> ScanExportRow(rx.createdAt, rx.doctorName, rx.doctorSpecialty,
+            med.brandName.ifBlank { med.generic }, med.companyName.orEmpty()) }
+    }
+    fun export(pdf: Boolean) {
+        val expectedSelection = selected; val expectedRoster = assigned; val data = exportRows; val summary = kpis; val label = scopeName
+        scope.launch {
+            try {
+                check(vm.verifiedCompany() == company && analytics.verifiedTeamCompany() == company && selected == expectedSelection && team.map { it.uid }.toSet() == expectedRoster)
+                val file = withContext(Dispatchers.IO) {
+                    if (pdf) AnalyticsExportManager.pdf(context, profile?.fullName.orEmpty(), null, null, summary, "Team · $label · last 30 days")
+                    else AnalyticsExportManager.csvRows(context, data)
+                }
+                check(vm.verifiedCompany() == company && analytics.verifiedTeamCompany() == company && selected == expectedSelection && team.map { it.uid }.toSet() == expectedRoster) { "Scope changed during export." }
+                AnalyticsExportManager.share(context, file, if (pdf) "application/pdf" else "text/csv")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { Toast.makeText(context, e.message ?: "Could not export analytics", Toast.LENGTH_LONG).show() }
+        }
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Team analytics · last 30 days", style = MaterialTheme.typography.headlineSmall)
+        Text("MPO Scope")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected = selected.isBlank(), onClick = { selected = "" }, label = { Text("All My MPOs") })
+            team.forEach { person -> FilterChip(selected = selected == person.uid, onClick = { selected = person.uid }, label = { Text("${person.displayName} · ${person.territory}") }) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { export(false) }) { Text("Export CSV") }
+            Button(onClick = { export(true) }) { Text("Export PDF") }
+        }
+        MlxCard { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Prescriptions: ${month.count()} · Today ${kpis.totalPrescriptions.today} · Week ${kpis.totalPrescriptions.week}")
+            Text("Identified medicines: ${items.count()} · Active doctors: $doctors")
+            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market share · $ownCompany: ${kpis.marketShare.percentage}%" else "Market share: unavailable")
+        } }
+        MlxCard { Column { Text("Most prescribed medicines", style = MaterialTheme.typography.titleMedium); MostPrescribedBarChart(bar.toBarData()) } }
+        MlxCard { Column {
+            Text("Share of voice", style = MaterialTheme.typography.titleMedium)
+            val (caption, value) = shares.centreSoV(ownCompany)
+            ShareOfVoiceDonut(shares.toDonutData(), caption, value, ownCompany = ownCompany)
+        } }
+        MlxCard { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Doctor leaderboard", style = MaterialTheme.typography.titleMedium)
+            Text("Grouped by doctor name and specialty; matching names may be combined.", style = MaterialTheme.typography.bodySmall)
+            if (leaders.isEmpty()) Text("No doctor activity in this period.")
+            leaders.take(20).forEach { group ->
+                val sample = group.first().prescription
+                val withItems = group.filter { it.medicines.isNotEmpty() }
+                val ownAverage = if (withItems.isEmpty() || ownCompany.isBlank()) null else
+                    withItems.map { rx -> rx.medicines.count { isOwn(it.companyName) }.toDouble() / rx.medicines.count() }.average() * 100
+                Text("${sample.doctorName} · ${sample.doctorSpecialty} · ${group.count()} Rx · " +
+                    (ownAverage?.let { "Avg own share ${String.format(java.util.Locale.US, "%.1f", it)}%" } ?: "Share unavailable"))
+            }
+        } }
+        Text("Recent prescriptions", style = MaterialTheme.typography.titleMedium)
+        events.take(20).forEach { event -> MlxCard { Column(Modifier.padding(4.dp)) {
+            val rx = event.prescription
+            Text("${rx.doctorName} · ${rx.doctorSpecialty}")
+            Text("${rx.creatorName} · ${rx.territory} · ${Instant.ofEpochMilli(rx.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()}")
+        } } }
+        Text("Team data reflects synced results; older scans may lack capture metadata. CSV includes the last 30 days.", style = MaterialTheme.typography.bodySmall)
+    }
+}

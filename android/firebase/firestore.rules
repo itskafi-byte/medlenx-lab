@@ -1,17 +1,49 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Membership documents are provisioned only by a trusted administrator,
-    // never by the mobile app. The document ID is the Firebase Auth UID.
-    function membership(companyId) {
-      return get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid));
+    function isSignedIn() { return request.auth != null; }
+    function userCompanyId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('companyId', '');
     }
+    function memberDoc(companyId, uid) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/members/$(uid));
+    }
+    function isActiveMember(companyId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userCompanyId() == companyId
+        && exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid))
+        && memberDoc(companyId, request.auth.uid).data.get('active', false) == true;
+    }
+    // The self member document remains readable for bootstrap, but company data
+    // requires an explicit server role, never a client-side legacy default.
     function isMember(companyId) {
-      return request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId == companyId &&
-        exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)) &&
-        membership(companyId).data.active == true;
+      return isActiveMember(companyId) && memberDoc(companyId, request.auth.uid).data.get('role', '') in ['MPO', 'AM_ASM'];
+    }
+    function isMpo(companyId) {
+      return isActiveMember(companyId) && memberDoc(companyId, request.auth.uid).data.get('role', '') == 'MPO';
+    }
+    function isAsm(companyId) {
+      return isActiveMember(companyId) && memberDoc(companyId, request.auth.uid).data.get('role', '') == 'AM_ASM';
+    }
+    function myManagerUid(companyId) {
+      return memberDoc(companyId, request.auth.uid).data.get('managerUid', null);
+    }
+    function isManagerOf(companyId, mpoUid) {
+      return isAsm(companyId) && mpoUid is string && mpoUid.size() > 0
+        && exists(/databases/$(database)/documents/companies/$(companyId)/members/$(mpoUid))
+        && exists(/databases/$(database)/documents/users/$(mpoUid))
+        && get(/databases/$(database)/documents/users/$(mpoUid)).data.get('companyId', '') == companyId
+        && memberDoc(companyId, mpoUid).data.get('active', false) == true
+        && memberDoc(companyId, mpoUid).data.get('role', '') == 'MPO'
+        && memberDoc(companyId, mpoUid).data.get('managerUid', null) == request.auth.uid;
+    }
+    function ownMpoWrite(companyId, data) {
+      return isMpo(companyId) && myManagerUid(companyId) is string && myManagerUid(companyId).size() > 0
+        && data.mpoUid == request.auth.uid && data.managerUid == myManagerUid(companyId);
+    }
+    function canReadField(companyId, data) {
+      return (isMpo(companyId) && data.mpoUid == request.auth.uid) ||
+        (isAsm(companyId) && data.managerUid == request.auth.uid);
     }
     // Only the self-owned profile map is writable. Membership and all other
     // administrator-managed fields remain unchanged, including companyId.
@@ -61,42 +93,65 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(userId)).data.avatarId == request.resource.data.avatarId;
       allow delete: if false;
     }
-    match /companies/{companyId}/members/{memberId} {
-      allow get: if request.auth != null && request.auth.uid == memberId;
+    match /companies/{companyId} {
+      allow get: if isMember(companyId);
       allow list, create, update, delete: if false;
     }
+    match /companies/{companyId}/members/{memberId} {
+      allow read: if isActiveMember(companyId) && (
+        request.auth.uid == memberId ||
+        (isAsm(companyId) && resource.data.get('managerUid', null) == request.auth.uid) ||
+        (isMpo(companyId) && memberId == myManagerUid(companyId)));
+      allow create, delete: if false;
+      allow update: if isActiveMember(companyId) && request.auth.uid == memberId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['avatarId', 'phone', 'updatedAt'])
+        && (!('avatarId' in request.resource.data) || validAvatar(request.resource.data.avatarId))
+        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 64));
+    }
     match /companies/{companyId}/team_scans/{scanId} {
-      allow read: if isMember(companyId);
-      // New scans are owner-created; attribution and existing metadata remain immutable.
-      allow create: if isMember(companyId)
+      // Missing/empty manager means legacy owner-only; no inferred supervisor.
+      // Owners can check an unused UUID before a create without exposing an existing record.
+      allow get: if isMpo(companyId) && resource == null;
+      allow read: if isActiveMember(companyId) && (
+        ((isMpo(companyId) || isAsm(companyId)) && resource.data.createdByUid == request.auth.uid) ||
+        (isAsm(companyId) && resource.data.get('managerUid', '') is string
+          && resource.data.get('managerUid', '') != '' && resource.data.managerUid == request.auth.uid));
+      allow create: if isMpo(companyId) && myManagerUid(companyId) is string && myManagerUid(companyId).size() > 0
         && request.resource.data.keys().hasOnly([
           'scanId', 'doctorName', 'doctorSpecialty', 'territory', 'medicines',
           'scannedBy', 'createdByUid', 'timestamp', 'captureTimestamp',
-          'prescription_date', 'prescription_date_raw'
+          'prescription_date', 'prescription_date_raw', 'creatorRole', 'managerUid', 'creatorName', 'creatorTerritory',
+          'lat', 'lng', 'geoDistrict', 'upazila', 'territoryVerdict'
         ])
         && request.resource.data.keys().hasAll([
-          'scanId', 'doctorName', 'doctorSpecialty', 'territory', 'medicines',
-          'scannedBy', 'createdByUid', 'timestamp'
+          'scanId', 'doctorName', 'doctorSpecialty', 'territory', 'medicines', 'scannedBy',
+          'createdByUid', 'timestamp', 'creatorRole', 'managerUid', 'creatorName', 'creatorTerritory'
         ])
         && scanId.matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         && request.resource.data.scanId == scanId
         && request.resource.data.createdByUid == request.auth.uid
-        && request.resource.data.scannedBy == membership(companyId).data.displayName
-        && request.resource.data.doctorName is string
-        && request.resource.data.doctorName.size() <= 200
-        && request.resource.data.doctorSpecialty is string
-        && request.resource.data.doctorSpecialty.size() <= 200
-        && request.resource.data.territory is string
-        && request.resource.data.territory.size() <= 200
-        && request.resource.data.medicines is list
-        && request.resource.data.medicines.size() <= 100
+        && request.resource.data.creatorRole == 'MPO'
+        && request.resource.data.managerUid == myManagerUid(companyId)
+        && request.resource.data.scannedBy == memberDoc(companyId, request.auth.uid).data.displayName
+        && request.resource.data.creatorName is string && request.resource.data.creatorName.size() <= 200
+        && request.resource.data.creatorTerritory is string && request.resource.data.creatorTerritory.size() <= 200
+        && request.resource.data.doctorName is string && request.resource.data.doctorName.size() <= 200
+        && request.resource.data.doctorSpecialty is string && request.resource.data.doctorSpecialty.size() <= 200
+        && request.resource.data.territory is string && request.resource.data.territory.size() <= 200
+        && request.resource.data.medicines is list && request.resource.data.medicines.size() <= 100
+        && (('lat' in request.resource.data) == ('lng' in request.resource.data))
+        && (!('lat' in request.resource.data) || (request.resource.data.lat is number && request.resource.data.lng is number
+          && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+          && request.resource.data.lng >= -180 && request.resource.data.lng <= 180))
+        && (!('geoDistrict' in request.resource.data) || (request.resource.data.geoDistrict is string && request.resource.data.geoDistrict.size() <= 200))
+        && (!('upazila' in request.resource.data) || (request.resource.data.upazila is string && request.resource.data.upazila.size() <= 200))
+        && (!('territoryVerdict' in request.resource.data) || request.resource.data.territoryVerdict in ['IN_TERRITORY', 'OFF_TERRITORY'])
         && (!('captureTimestamp' in request.resource.data) || request.resource.data.captureTimestamp is timestamp)
         && (!('prescription_date' in request.resource.data) || request.resource.data.prescription_date == null || request.resource.data.prescription_date is timestamp)
         && (!('prescription_date_raw' in request.resource.data) || request.resource.data.prescription_date_raw == null ||
             (request.resource.data.prescription_date_raw is string && request.resource.data.prescription_date_raw.size() <= 1000))
         && request.resource.data.timestamp == request.time;
-      // Owner-only, add-once backfill. All other scan fields stay immutable.
-      allow update: if isMember(companyId) && resource.data.createdByUid == request.auth.uid
+      allow update: if isMpo(companyId) && resource.data.createdByUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prescription_date', 'prescription_date_raw', 'medex_product_ids'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['prescription_date']) ||
             ((!('prescription_date' in resource.data) || resource.data.prescription_date == null) && request.resource.data.prescription_date is timestamp))
@@ -105,6 +160,65 @@ service cloud.firestore {
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['medex_product_ids']) ||
             ((!('medex_product_ids' in resource.data) || resource.data.medex_product_ids == null) && request.resource.data.medex_product_ids is string && request.resource.data.medex_product_ids.size() <= 32000));
       allow delete: if false;
+    }
+    match /companies/{companyId}/dcr_reports/{dcrId} {
+      allow read: if canReadField(companyId, resource.data);
+      allow create: if ownMpoWrite(companyId, request.resource.data)
+        && dcrId == request.auth.uid + '_' + request.resource.data.reportDate
+        && request.resource.data.get('asmFeedback', '') == ''
+        && request.resource.data.get('reviewedAt', null) == null
+        && request.resource.data.status in ['DRAFT', 'SUBMITTED'];
+      allow update: if (ownMpoWrite(companyId, resource.data) && ownMpoWrite(companyId, request.resource.data)
+        && resource.data.status != 'REVIEWED'
+        && request.resource.data.status in ['DRAFT', 'SUBMITTED']
+        && request.resource.data.reportDate == resource.data.reportDate
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'morningDoctorCalls', 'eveningDoctorCalls', 'pharmacyVisitsCount', 'rxScannedCount',
+          'ordersBookedBdt', 'marketFeedback', 'status', 'submittedAt'
+        ])) || (isAsm(companyId) && resource.data.managerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'asmFeedback', 'reviewedAt'])
+        && request.resource.data.status == 'REVIEWED');
+      allow delete: if false;
+    }
+    match /companies/{companyId}/doctor_calls/{callId} {
+      allow read: if canReadField(companyId, resource.data);
+      allow create: if ownMpoWrite(companyId, request.resource.data);
+      allow update, delete: if false;
+    }
+    match /companies/{companyId}/pharmacy_visits/{visitId} {
+      allow read: if canReadField(companyId, resource.data);
+      allow create: if ownMpoWrite(companyId, request.resource.data);
+      allow update, delete: if false;
+    }
+    match /companies/{companyId}/mpo_targets/{targetId} {
+      allow read: if canReadField(companyId, resource.data);
+      allow create: if isManagerOf(companyId, request.resource.data.mpoUid)
+        && request.resource.data.managerUid == request.auth.uid;
+      allow update: if isManagerOf(companyId, resource.data.mpoUid)
+        && isManagerOf(companyId, request.resource.data.mpoUid)
+        && resource.data.managerUid == request.auth.uid && request.resource.data.managerUid == request.auth.uid
+        && request.resource.data.mpoUid == resource.data.mpoUid;
+      allow delete: if false;
+    }
+    match /companies/{companyId}/joint_fieldwork/{logId} {
+      allow read: if isMember(companyId) && (resource.data.managerUid == request.auth.uid || resource.data.mpoUid == request.auth.uid);
+      allow create: if isAsm(companyId) && request.resource.data.managerUid == request.auth.uid && isManagerOf(companyId, request.resource.data.mpoUid);
+      allow update: if isAsm(companyId) && resource.data.managerUid == request.auth.uid
+        && request.resource.data.managerUid == request.auth.uid && request.resource.data.mpoUid == resource.data.mpoUid
+        && isManagerOf(companyId, request.resource.data.mpoUid);
+      allow delete: if isAsm(companyId) && resource.data.managerUid == request.auth.uid;
+    }
+    match /companies/{companyId}/asm_issues/{issueId} {
+      allow read: if isAsm(companyId) && resource.data.managerUid == request.auth.uid;
+      allow create: if isAsm(companyId) && request.resource.data.managerUid == request.auth.uid;
+      allow update: if isAsm(companyId) && resource.data.managerUid == request.auth.uid && request.resource.data.managerUid == request.auth.uid;
+      allow delete: if isAsm(companyId) && resource.data.managerUid == request.auth.uid;
+    }
+    match /companies/{companyId}/team_meetings/{meetingId} {
+      allow read: if isAsm(companyId) && resource.data.managerUid == request.auth.uid;
+      allow create: if isAsm(companyId) && request.resource.data.managerUid == request.auth.uid;
+      allow update: if isAsm(companyId) && resource.data.managerUid == request.auth.uid && request.resource.data.managerUid == request.auth.uid;
+      allow delete: if isAsm(companyId) && resource.data.managerUid == request.auth.uid;
     }
     match /{document=**} {
       allow read, write: if false;

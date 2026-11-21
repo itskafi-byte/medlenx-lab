@@ -30,6 +30,7 @@ assert db.execute('SELECT company_name, raw_company_name FROM scanned_medicines 
  ('ACME Laboratories Ltd.', '  aCmE LaB  '), ('Unknown Co','Unknown Co'), ('Square Pharmaceuticals PLC','Square')]
 assert db.execute('SELECT canonical_company_id FROM manufacturer_aliases WHERE alias_string = TRIM(?) COLLATE NOCASE', ('sK+f',)).fetchone()[0] == 'Eskayef Pharmaceuticals Ltd.'
 assert db.execute('SELECT canonical_company_id FROM manufacturer_aliases WHERE alias_string = TRIM(?) COLLATE NOCASE', ('%',)).fetchone() is None
+db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 dao = (root/'data/local/Daos.kt').read_text()
 query = re.search(r'@Query\("""(.*?)"""\)\s*suspend fun scanExportRows', dao, re.S).group(1)
 # Find the last Query marker if earlier multiline declarations precede this query.

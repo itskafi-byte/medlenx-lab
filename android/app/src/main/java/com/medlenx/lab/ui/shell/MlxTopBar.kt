@@ -53,6 +53,7 @@ fun MlxTopBar(
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
     state: TopBarState,
+    roleLabel: String = "MPO",
     avatarUri: String?,
     avatarId: String?,
     hazeState: HazeState,
@@ -64,6 +65,7 @@ fun MlxTopBar(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     BrandHeader(Modifier.weight(1f))
+                    RolePill(roleLabel)
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -77,10 +79,17 @@ fun MlxTopBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 BrandHeader(Modifier.weight(1f))
+                RolePill(roleLabel)
                 HeaderActions(state, avatarUri, avatarId, onSearchClick, onSettingsClick)
             }
         }
     }
+}
+
+@Composable
+private fun RolePill(label: String) {
+    Text(label, color = Mlx.Brand600, style = MlxType.MicroPill,
+        modifier = Modifier.background(Mlx.Brand200, CircleShape).padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
 @Composable

@@ -18,6 +18,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.medlenx.lab.data.local.MedLenXDatabase
 import com.medlenx.lab.data.local.UserCaptureFiles
+import com.medlenx.lab.data.model.UserRole
 import java.util.Date
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -32,22 +33,14 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (auth.currentUser?.uid != uid) return Result.success() // Dormant until this UID signs in again.
         try {
             val dao = MedLenXDatabase.get(applicationContext).prescriptionDao()
-            val company = TrustedMembership.refresh(applicationContext, uid)
+            val membership = TrustedMembership.refreshSession(applicationContext, uid)
+            val company = membership?.companyId
             if (auth.currentUser?.uid != uid) return Result.success()
             val pending = dao.pendingUploads(uid)
-            if (company == null) {
-                // A server-confirmed missing/inactive membership cannot access any
-                // stamped tenant under our rules. Unstamped rows remain claimable.
-                var rejected = false
-                for (rx in pending) {
-                    if (auth.currentUser?.uid != uid) return Result.success()
-                    if (rx.companyId.isNotBlank()) {
-                        dao.markRejected(uid, rx.id, rx.companyId, rx.scanId)
-                        rejected = true
-                    }
-                }
-                return if (rejected) Result.failure() else Result.retry()
-            }
+            // An absent/invalid role may be corrected by an administrator. Preserve
+            // pending data rather than permanently rejecting it before provisioning.
+            if (company == null) return Result.retry()
+            if (membership?.role != UserRole.MPO) return Result.failure()
             val firestore = FirebaseFirestore.getInstance(app)
             val member = firestore.collection("companies").document(company).collection("members").document(uid)
                 .get(Source.SERVER).await()
@@ -58,8 +51,9 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 if (auth.currentUser?.uid != uid) return Result.success()
                 // An empty snapshot needs explicit claiming. A different verified
                 // company cannot access the stamped tenant under the deployed rules.
-                if (rx.companyId.isBlank()) continue
-                if (rx.companyId != company || rx.scanId.isBlank()) {
+                if (rx.companyId.isBlank() || rx.managerUid.isBlank()) continue
+                // A later reassignment must never silently reroute an old offline capture.
+                if (rx.companyId != company || rx.scanId.isBlank() || rx.managerUid != membership.managerUid) {
                     dao.markRejected(uid, rx.id, rx.companyId, rx.scanId)
                     rejected = true
                     continue
@@ -73,10 +67,11 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     if (existing.exists()) {
                         // An ACK may have been lost. Reconcile instead of updating.
                         if (existing.getString("createdByUid") != uid || existing.getString("scanId") != rx.scanId ||
+                            existing.getString("managerUid") != rx.managerUid ||
                             existing.getString("doctorName") != rx.doctorName ||
                             existing.getString("doctorSpecialty") != rx.doctorSpecialty ||
                             existing.getString("territory") != rx.territory || !ScanCloudFields.sameMedicines(existing.get("medicines"), localMedicines) ||
-                            !ScanCloudFields.compatibleMetadata(existing, rx.prescriptionDate, localMedicines) ||
+                            !ScanCloudFields.compatibleMetadata(existing, rx.prescriptionDate, localMedicines) || !ScanCloudFields.compatibleGeo(existing, rx) ||
                             (existing.contains("captureTimestamp") &&
                                 (existing.get("captureTimestamp") as? Timestamp)?.toDate()?.time != rx.createdAt)) {
                             return Result.failure()
@@ -93,9 +88,13 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             "prescription_date_raw" to rx.prescriptionDate,
                             "scannedBy" to name,
                             "createdByUid" to uid,
+                            "creatorRole" to "MPO",
+                            "managerUid" to rx.managerUid,
+                            "creatorName" to rx.creatorName,
+                            "creatorTerritory" to rx.creatorTerritory,
                             "captureTimestamp" to Timestamp(Date(rx.createdAt)),
                             "timestamp" to FieldValue.serverTimestamp(),
-                        )).await()
+                        ) + ScanCloudFields.geoMap(rx)).await()
                     }
                     if (auth.currentUser?.uid != uid) return Result.success()
                     dao.markUploaded(uid, rx.id, rx.companyId, rx.scanId)

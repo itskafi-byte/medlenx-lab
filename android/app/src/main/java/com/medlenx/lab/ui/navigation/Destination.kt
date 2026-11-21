@@ -19,6 +19,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 sealed class Destination(val route: String, val label: String, val icon: ImageVector) {
 
     data object Scan : Destination("scan", "Scan", Icons.Rounded.DocumentScanner)
+    data object FieldWork : Destination("field-work", "Field / DCR", Icons.Filled.Description)
+    data object AsmDashboard : Destination("asm-dashboard", "Team", Icons.Rounded.Groups)
+    data object AsmOps : Destination("asm-ops", "Manage", Icons.Filled.Settings)
+    data class MpoDetail(val mpoUid: String) : Destination("mpo-detail/" + android.net.Uri.encode(mpoUid), "MPO Detail", Icons.Rounded.Groups)
     data object Analytics : Destination("analytics", "Analytics", Icons.Rounded.Analytics)
     data object Hub : Destination("hub", "Hub", Icons.Rounded.Hub)
     data object Team : Destination("team", "Team", Icons.Rounded.Groups)
@@ -35,11 +39,14 @@ sealed class Destination(val route: String, val label: String, val icon: ImageVe
 
     companion object {
         /** The core destinations rendered in the bottom navigation bar, in order. */
-        val bottomBar: List<Destination> = listOf(Scan, Analytics, Hub, Team)
-        val primaryRoutes: List<Destination> = bottomBar + Settings
+        val mpoBottomBar: List<Destination> = listOf(Scan, FieldWork, Analytics, Hub)
+        val asmBottomBar: List<Destination> = listOf(AsmDashboard, AsmOps, Analytics, Hub)
+        val bottomBar: List<Destination> = mpoBottomBar
+        val primaryRoutes: List<Destination> = (mpoBottomBar + asmBottomBar + Team + Settings).distinct()
 
         fun fromRoute(route: String?): Destination? =
-            primaryRoutes.firstOrNull { it.route == route }
+            (if (route?.startsWith("mpo-detail/") == true) MpoDetail(route.substringAfter("mpo-detail/")) else null)
+                ?: primaryRoutes.firstOrNull { it.route == route }
                 ?: Help.takeIf { it.route == route }
                 ?: RxAudit.takeIf { it.route == route }
     }

@@ -23,6 +23,7 @@ rows = [
 ]
 db.executemany('INSERT INTO prescriptions VALUES (?,?,?,?,?,?,?,?)', rows)
 db.executemany('INSERT INTO scanned_medicines VALUES (?,?)', [(1,'Brand'),(2,'Brand'),(3,'Brand'),(4,'Brand'),(5,'Other')])
+db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_of INTEGER')
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
 update = sql('updateRestoredCaptureTime')

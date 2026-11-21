@@ -8,6 +8,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.ListenerRegistration
 import com.medlenx.lab.data.local.AvatarStore
+import com.medlenx.lab.data.model.UserRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -28,13 +29,13 @@ object TeamFeedRepository {
     fun observe(context: Context, uid: String): Flow<TeamFeedState> = flow {
         while (FirebaseAuth.getInstance(TrustedMembership.firebase(context) ?: return@flow).currentUser?.uid == uid) {
             try {
-                val company = TrustedMembership.refresh(context, uid)
-                if (company == null) {
+                val membership = TrustedMembership.refreshSession(context, uid)
+                if (membership == null) {
                     emit(TeamFeedState(message = "An administrator must approve your company membership to view team activity."))
                     delay(30_000)
                     continue
                 }
-                emitAll(listen(context, uid, company))
+                emitAll(listen(context, uid, membership.companyId, membership.role))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -44,7 +45,7 @@ object TeamFeedRepository {
         }
     }
 
-    private fun listen(context: Context, uid: String, company: String): Flow<TeamFeedState> = callbackFlow {
+    private fun listen(context: Context, uid: String, company: String, role: UserRole): Flow<TeamFeedState> = callbackFlow {
         val app = TrustedMembership.firebase(context) ?: run { close(); return@callbackFlow }
         val auth = FirebaseAuth.getInstance(app)
         val db = FirebaseFirestore.getInstance(app)
@@ -87,9 +88,10 @@ object TeamFeedRepository {
                     publish()
                 }
         }
-        val registration = db.collection("companies").document(company)
-            .collection("team_scans").orderBy("timestamp", Query.Direction.DESCENDING).limit(30)
-            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+        val feed = db.collection("companies").document(company).collection("team_scans")
+            .whereEqualTo(if (role == UserRole.AM_ASM) "managerUid" else "createdByUid", uid)
+            .orderBy("timestamp", Query.Direction.DESCENDING).limit(30)
+        val registration = feed.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) { close(error); return@addSnapshotListener }
                 if (auth.currentUser?.uid != uid || snapshot == null || snapshot.metadata.isFromCache) {
                     feedReady = false

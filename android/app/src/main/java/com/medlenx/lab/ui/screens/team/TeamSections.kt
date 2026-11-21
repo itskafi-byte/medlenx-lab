@@ -84,6 +84,7 @@ fun TeamMapSection(
     points: List<ScanPoint>,
     mode: MapMode,
     onModeChange: (MapMode) -> Unit,
+    densityOnly: Boolean = false,
 ) {
     val bubbles = remember(regions, points, mode) {
         if (mode == MapMode.SOV) {
@@ -100,7 +101,9 @@ fun TeamMapSection(
                 )
             }
         } else {
-            points.groupBy { it.district.ifBlank { "Unknown" } }.map { (district, pts) ->
+            points.groupBy { point -> point.district.ifBlank {
+                if (densityOnly) "Unresolved ${point.lat}, ${point.lng}" else "Unknown"
+            } }.map { (district, pts) ->
                 MapBubbleSpec(
                     label = district,
                     caption = "${pts.size} scans",
@@ -115,7 +118,8 @@ fun TeamMapSection(
         }
     }
 
-    val districts = regions.map { it.district }.filter { it.isNotBlank() }.toSet().size
+    val districts = if (densityOnly) points.map { it.district }.filter { it.isNotBlank() }.toSet().size
+        else regions.map { it.district }.filter { it.isNotBlank() }.toSet().size
     val totalItems = regions.sumOf { it.items }
     val ownTotal = regions.sumOf { it.ownItems }
     val penetration = if (totalItems > 0) ownTotal * 100.0 / totalItems else 0.0
@@ -124,12 +128,13 @@ fun TeamMapSection(
 
     MlxCard {
         SectionHeader(
-            title = "Territory Penetration Heatmap",
+            title = if (densityOnly) "Team scan locations" else "Territory Penetration Heatmap",
             icon = Icons.Filled.Map,
-            subtitle = "Live scan locations mapped across Bangladesh — bubble size = volume, " +
+            subtitle = if (densityOnly) "Synced scans with valid coordinates; older scans may not have a pin." else
+                "Live scan locations mapped across Bangladesh — bubble size = volume, " +
                 "colour = your company's market penetration",
         )
-        MlxSegmented(
+        if (!densityOnly) MlxSegmented(
             options = MapMode.entries.map { it.label },
             selectedIndex = MapMode.entries.indexOf(mode),
             onSelect = { onModeChange(MapMode.entries[it]) },
@@ -138,12 +143,14 @@ fun TeamMapSection(
 
         Row(horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
             MiniKpiTile("Districts covered", districts.toString(), Modifier.weight(1f))
-            MiniKpiTile("Total items", totalItems.toString(), Modifier.weight(1f))
+            MiniKpiTile(if (densityOnly) "Scans with coordinates" else "Total items", if (densityOnly) points.count().toString() else totalItems.toString(), Modifier.weight(1f))
         }
-        Spacer(Modifier.height(MlxD.Space2))
-        Row(horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
-            MiniKpiTile("Market penetration", "${PyMath.fixed0(penetration)}%", Modifier.weight(1f))
-            MiniKpiTile("Own vs Comp-heavy", "$ownHeavy / $compHeavy", Modifier.weight(1f))
+        if (!densityOnly) {
+            Spacer(Modifier.height(MlxD.Space2))
+            Row(horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
+                MiniKpiTile("Market penetration", "${PyMath.fixed0(penetration)}%", Modifier.weight(1f))
+                MiniKpiTile("Own vs Comp-heavy", "$ownHeavy / $compHeavy", Modifier.weight(1f))
+            }
         }
 
         Spacer(Modifier.height(MlxD.Space3))

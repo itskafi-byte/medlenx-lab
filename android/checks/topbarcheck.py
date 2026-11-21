@@ -34,7 +34,7 @@ assert 'putString("uri", uri.toString()).putBoolean("custom_active", true).commi
 assert 'AsyncImage(' in avatar and 'AvatarFallback(size)' in avatar and 'CircleCropTransformation()' in avatar
 assert 'releasePersistableUriPermission' not in vm
 nav = (root/'ui/navigation/Destination.kt').read_text()
-assert 'listOf(Scan, Analytics, Hub, Team)' in nav and 'primaryRoutes: List<Destination> = bottomBar + Settings' in nav
+assert 'listOf(Scan, FieldWork, Analytics, Hub)' in nav and 'listOf(AsmDashboard, AsmOps, Analytics, Hub)' in nav
 assert 'Destination.primaryRoutes.forEach' in shell and 'navController.navigate(Destination.Settings.route)' in shell
 home = (root/'ui/screens/scan/ScanHome.kt').read_text()
 hero = home.split('private fun CaptureHero(')[1].split('private fun DailyTargetCard(')[0]

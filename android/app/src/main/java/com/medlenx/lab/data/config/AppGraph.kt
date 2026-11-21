@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import com.medlenx.lab.data.local.AssetCatalogue
 import com.medlenx.lab.data.local.MedLenXDatabase
 import com.medlenx.lab.data.local.ProfileDao
+import com.medlenx.lab.data.sync.FieldSyncScheduler
 import com.medlenx.lab.data.remote.MedLenXVlClient
 import com.medlenx.lab.data.repo.DeviceStateRepository
 import com.medlenx.lab.data.repo.NetworkConnectivityObserver
@@ -48,6 +49,8 @@ class AppGraph private constructor(
      */
     val scope: CoroutineScope,
 ) {
+    val fieldSyncScheduler = FieldSyncScheduler
+
     /**
      * Imports the bundled catalogue into Room if it is not already there.
      *

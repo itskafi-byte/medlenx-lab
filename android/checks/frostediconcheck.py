@@ -12,9 +12,10 @@ for part in ('icon: ImageVector', 'baseColor: Color', 'iconSize: Dp = 24.dp', 'c
              'baseColor.copy(alpha = 0.15f)', 'contentAlignment = Alignment.Center', 'tint = baseColor'):
     assert part in icon, part
 for name, color, image in [('Scan','0xFF0EA5E9','DocumentScanner'),('Analytics','0xFF8B5CF6','Analytics'),
-                            ('Hub','0xFF10B981','Hub'),('Team','0xFFF59E0B','Groups')]:
+                            ('Hub','0xFF10B981','Hub')]:
     assert f'Destination.{name} -> Color({color})' in nav
     assert f'"{name}", Icons.Rounded.{image}' in dest
+assert 'Destination.AsmDashboard' in nav and 'Destination.FieldWork' in nav
 assert 'if (active)' in nav and 'FrostedIcon(icon = dest.icon, baseColor = color)' in nav
 assert 'Icon(dest.icon, contentDescription = null, tint = Mlx.Text500' in nav
 assert 'selectable(selected = active, role = Role.Tab' in nav and '.selectableGroup()' in nav

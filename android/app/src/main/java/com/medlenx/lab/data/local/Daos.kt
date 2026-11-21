@@ -94,6 +94,20 @@ suspend fun MedexDao.searchMedex(q: String, limit: Int = 24): List<MedexEntity> 
 
 @Dao
 interface PrescriptionDao {
+    /** Full supervisor analytics snapshot; active roster and both workspaces are mandatory. */
+    @Transaction
+    @Query("""SELECT p.* FROM prescriptions p WHERE p.user_id = :manager AND p.company_id = :company
+        AND p.manager_uid = :manager AND p.sync_status = 'UPLOADED'
+        AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1)
+        AND (:mpo IS NULL OR p.creator_uid = :mpo)
+        AND EXISTS (SELECT 1 FROM team_members_cache t WHERE t.uid = p.creator_uid
+            AND t.company = :company AND t.manager_uid = :manager AND t.active = 1)
+        ORDER BY p.created_at DESC, p.id DESC""")
+    fun observeScopedTeamAudits(manager: String, company: String, mpo: String?): Flow<List<AuditFeedEvent>>
+
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :uid AND (creator_uid = '' OR creator_uid = :uid) AND company_id = :company AND created_at >= :start AND created_at < :end AND (duplicate_of IS NULL OR duplicate_approved = 1)")
+    fun observeFieldScanCount(uid: String, company: String, start: Long, end: Long): Flow<Int>
+
 
     @Insert
     suspend fun insert(p: PrescriptionEntity): Long
@@ -106,6 +120,13 @@ interface PrescriptionDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRestored(p: PrescriptionEntity): Long
+
+    @Query("""UPDATE prescriptions SET lat = COALESCE(:lat, lat), lng = COALESCE(:lng, lng),
+        geo_district = COALESCE(:geoDistrict, geo_district), district = COALESCE(:geoDistrict, district),
+        upazila = COALESCE(:upazila, upazila), territory_verdict = COALESCE(:verdict, territory_verdict),
+        off_territory = CASE WHEN :verdict = 'OFF_TERRITORY' THEN 1 WHEN :verdict = 'IN_TERRITORY' THEN 0 ELSE off_territory END
+        WHERE user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND restore_scan_id = :scanId AND sync_status = 'UPLOADED'""")
+    suspend fun updateRestoredGeo(currentUid: String, company: String, scanId: String, lat: Double?, lng: Double?, geoDistrict: String?, upazila: String?, verdict: String?)
 
     @Query("UPDATE prescriptions SET created_at = :capturedAt WHERE user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND restore_scan_id = :scanId AND sync_status = 'UPLOADED' AND created_at != :capturedAt")
     suspend fun updateRestoredCaptureTime(currentUid: String, company: String, scanId: String, capturedAt: Long): Int
@@ -179,6 +200,13 @@ interface PrescriptionDao {
     @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND sync_status = 'PENDING'")
     suspend fun pendingUploadCount(currentUid: String): Int
 
+    // Only routable outbox entries can block soft sign-out. Blank snapshots are
+    // still retained locally and never gain a guessed tenant or supervisor.
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND sync_status = 'PENDING' AND TRIM(company_id) != '' AND TRIM(manager_uid) != '' AND TRIM(scan_id) != ''")
+    fun observeRoutablePendingCount(currentUid: String): Flow<Int>
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND sync_status = 'PENDING' AND TRIM(company_id) != '' AND TRIM(manager_uid) != '' AND TRIM(scan_id) != ''")
+    suspend fun routablePendingCount(currentUid: String): Int
+
     /** Only this account's unassigned audits are eligible; never re-route a stamped upload. */
     @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND company_id = '' AND sync_status IN ('LOCAL_ONLY', 'PENDING') ORDER BY id")
     suspend fun claimableAudits(currentUid: String): List<PrescriptionEntity>
@@ -192,10 +220,10 @@ interface PrescriptionDao {
     @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND sync_status = 'PENDING' AND company_id = ''")
     fun observeUnroutableUploads(currentUid: String): Flow<Int>
 
-    @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid ORDER BY created_at DESC LIMIT :limit")
+    @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) ORDER BY created_at DESC LIMIT :limit")
     fun observeRecent(currentUid: String, limit: Int = 10): Flow<List<PrescriptionEntity>>
 
-    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND created_at >= :start AND created_at < :end AND (duplicate_of IS NULL OR duplicate_approved = 1)")
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND created_at >= :start AND created_at < :end AND (duplicate_of IS NULL OR duplicate_approved = 1)")
     fun observeCountBetween(currentUid: String, start: Long, end: Long): Flow<Int>
 
     @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND id = :id")
@@ -221,7 +249,7 @@ interface PrescriptionDao {
                p.created_at AS createdAt
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since
         """
     )
     suspend fun scannedSince(currentUid: String, since: Long): List<ScannedItemRow>
@@ -253,7 +281,7 @@ interface PrescriptionDao {
         FROM prescriptions p
         LEFT JOIN doctors d ON p.doctor_id = d.id
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
         GROUP BY p.doctor_id
         HAVING rx >= :minRx
         ORDER BY rx DESC
@@ -279,7 +307,7 @@ interface PrescriptionDao {
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
         LEFT JOIN doctors d ON p.doctor_id = d.id
-        WHERE p.user_id = :currentUid AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
         """
     )
     suspend fun stewardshipRows(currentUid: String, since: Long): List<StewardshipRow>
@@ -300,7 +328,7 @@ interface PrescriptionDao {
                upazila, district, territory, lat, lng,
                territory_note AS territoryNote, total_medicines AS totalMedicines
         FROM prescriptions
-        WHERE user_id = :currentUid AND off_territory = 1 AND created_at >= :since
+        WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND off_territory = 1 AND created_at >= :since
         ORDER BY created_at DESC
         LIMIT :limit
         """
@@ -317,7 +345,7 @@ interface PrescriptionDao {
                (SELECT COUNT(*) FROM scanned_medicines sm
                  WHERE sm.prescription_id = p.id) AS items
         FROM prescriptions p
-        WHERE p.user_id = :currentUid AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since
         ORDER BY p.id DESC
         LIMIT :limit
         """
@@ -330,7 +358,7 @@ interface PrescriptionDao {
         SELECT p.created_at AS createdAt, sm.company_name AS companyName
         FROM prescriptions p
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
         """
     )
     suspend fun trendRows(currentUid: String, since: Long): List<TrendItemRow>
@@ -346,7 +374,7 @@ interface PrescriptionDao {
         SELECT sm.brand_name AS brand, COUNT(*) AS captured
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
         GROUP BY sm.brand_name COLLATE NOCASE
         """
     )
@@ -358,7 +386,7 @@ interface PrescriptionDao {
         SELECT TRIM(sm.brand_name) AS brand, COUNT(DISTINCT p.id) AS captured
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
           AND TRIM(sm.brand_name) != ''
         GROUP BY TRIM(sm.brand_name) COLLATE NOCASE
         """
@@ -370,7 +398,7 @@ interface PrescriptionDao {
         """
         SELECT TRIM(p.doctor_name) AS name, COUNT(*) AS count
         FROM prescriptions p
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
           AND TRIM(IFNULL(p.doctor_name, '')) != ''
         GROUP BY TRIM(p.doctor_name) COLLATE NOCASE
         ORDER BY count DESC, name COLLATE NOCASE ASC
@@ -392,7 +420,7 @@ interface PrescriptionDao {
                IFNULL(SUM(CASE WHEN sm.company_name LIKE :ownLike THEN 1 ELSE 0 END), 0) AS ownItems
         FROM prescriptions p
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.district, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.district, '') != ''
         GROUP BY p.district, p.upazila
         ORDER BY items DESC
         """
@@ -760,7 +788,7 @@ interface PrescriptionDao {
                COALESCE(NULLIF(sm.brand_name, ''), sm.generic, '') AS medicine,
                IFNULL(sm.company_name, '') AS manufacturer
         FROM prescriptions p LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)
         ORDER BY p.created_at DESC, p.id DESC, sm.line_number ASC
     """)
     suspend fun scanExportRows(currentUid: String): List<ScanExportRow>
@@ -773,7 +801,7 @@ interface PrescriptionDao {
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
         LEFT JOIN doctors d ON p.doctor_id = d.id
-        WHERE p.user_id = :currentUid AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since
           AND (:district IS NULL OR :district = '' OR p.district = :district)
           AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)
           AND (:specialty IS NULL OR :specialty = '' OR p.doctor_specialty = :specialty)
@@ -801,7 +829,7 @@ interface PrescriptionDao {
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
         LEFT JOIN doctors d ON p.doctor_id = d.id
-        WHERE p.user_id = :currentUid AND IFNULL(sm.company_name, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND IFNULL(sm.company_name, '') != ''
           AND sm.company_name NOT LIKE '%Unknown%'
           AND sm.company_name NOT LIKE '%Live search failed%'
           AND p.created_at >= :since
@@ -827,7 +855,7 @@ interface PrescriptionDao {
     @Query("""
         WITH filtered AS (
             SELECT p.* FROM prescriptions p
-            WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+            WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
               AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -876,7 +904,7 @@ interface PrescriptionDao {
         SELECT p.doctor_id AS doctorId, p.id AS prescriptionId,
                IFNULL(sm.company_name, '') AS company, COUNT(sm.id) AS medicineCount
         FROM prescriptions p LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
           AND (p.doctor_id IN (:doctorIds) OR (:includeUnassigned = 1 AND p.doctor_id IS NULL))
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
@@ -893,7 +921,7 @@ interface PrescriptionDao {
 
     @Query("""
         SELECT COUNT(*) FROM (SELECT p.doctor_id FROM prescriptions p
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -911,7 +939,7 @@ interface PrescriptionDao {
         SELECT CASE WHEN TRIM(IFNULL(sm.brand_name, '')) = '' THEN 'Unidentified medicine' ELSE TRIM(sm.brand_name) END AS brand,
                IFNULL(sm.company_name, '') AS company, COUNT(*) AS count
         FROM prescriptions p JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.doctor_id IS :doctorId AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.doctor_id IS :doctorId AND p.created_at >= :since
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -945,7 +973,7 @@ interface PrescriptionDao {
                sm.confidence_score AS confidenceScore
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)
         ORDER BY p.created_at DESC, sm.id DESC
         LIMIT :limit
         """
@@ -956,7 +984,7 @@ interface PrescriptionDao {
     @Transaction
     @Query("""
         SELECT p.* FROM prescriptions p
-        WHERE p.user_id = :currentUid
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)
           AND (:doctorSelected = 0 OR p.doctor_id IS :doctorId)
           AND (:chamber = 'ALL' OR (:chamber = 'HOSPITAL' AND IFNULL(p.prescription_source, '') LIKE '%hospital%')
                OR (:chamber = 'PRIVATE' AND IFNULL(p.prescription_source, '') NOT LIKE '%hospital%'))
@@ -966,7 +994,7 @@ interface PrescriptionDao {
 
     @Query("""
         SELECT COUNT(*) FROM prescriptions p
-        WHERE p.user_id = :currentUid
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)
           AND (:doctorSelected = 0 OR p.doctor_id IS :doctorId)
           AND (:chamber = 'ALL' OR (:chamber = 'HOSPITAL' AND IFNULL(p.prescription_source, '') LIKE '%hospital%')
                OR (:chamber = 'PRIVATE' AND IFNULL(p.prescription_source, '') NOT LIKE '%hospital%'))
@@ -976,7 +1004,7 @@ interface PrescriptionDao {
     @Query("""
         SELECT p.doctor_specialty AS specialty, IFNULL(sm.company_name, '') AS company, COUNT(*) AS count
         FROM scanned_medicines sm INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_specialty, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_specialty, '') != ''
           AND (:district IS NULL OR :district = '' OR p.district = :district)
           AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)
           AND (:specialty IS NULL OR :specialty = '' OR p.doctor_specialty = :specialty)
@@ -997,7 +1025,7 @@ interface PrescriptionDao {
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
         LEFT JOIN doctors d ON p.doctor_id = d.id
-        WHERE p.user_id = :currentUid AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
           AND (:district IS NULL OR :district = '' OR p.district = :district)
           AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)
           AND (:specialty IS NULL OR :specialty = '' OR p.doctor_specialty = :specialty)
@@ -1018,26 +1046,26 @@ interface PrescriptionDao {
     /** `get_filter_options`: distinct values actually present in the data. */
     @Query(
         "SELECT DISTINCT district FROM prescriptions " +
-            "WHERE user_id = :currentUid AND IFNULL(district, '') != '' ORDER BY district"
+            "WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND IFNULL(district, '') != '' ORDER BY district"
     )
     suspend fun filterDistricts(currentUid: String): List<String>
 
     @Query(
         "SELECT DISTINCT territory FROM prescriptions " +
-            "WHERE user_id = :currentUid AND IFNULL(territory, '') != '' ORDER BY territory"
+            "WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND IFNULL(territory, '') != '' ORDER BY territory"
     )
     suspend fun filterTerritories(currentUid: String): List<String>
 
     /** Specialty options come only from this user's prescription snapshots. */
     @Query(
         "SELECT DISTINCT p.doctor_specialty FROM prescriptions p " +
-            "WHERE p.user_id = :currentUid AND IFNULL(p.doctor_specialty, '') != '' ORDER BY p.doctor_specialty"
+            "WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND IFNULL(p.doctor_specialty, '') != '' ORDER BY p.doctor_specialty"
     )
     suspend fun filterSpecialties(currentUid: String): List<String>
 
     @Query(
         "SELECT DISTINCT mr_id FROM prescriptions " +
-            "WHERE user_id = :currentUid AND IFNULL(mr_id, '') != '' ORDER BY mr_id"
+            "WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND IFNULL(mr_id, '') != '' ORDER BY mr_id"
     )
     suspend fun filterMrIds(currentUid: String): List<String>
 
@@ -1190,4 +1218,110 @@ interface ManufacturerAliasDao {
     // Exact equality is intentional: LIKE would interpret OCR '%' and '_' as wildcards.
     @Query("SELECT canonical_company_id FROM manufacturer_aliases WHERE alias_string = TRIM(:name) COLLATE NOCASE LIMIT 1")
     suspend fun canonicalFor(name: String): String?
+}
+
+/** Local field records: callers must additionally check server-verified membership. */
+@Dao
+interface FieldWorkDao {
+    @Query("""SELECT
+        (SELECT COUNT(*) FROM doctor_visits d WHERE d.user_id = :uid AND TRIM(d.manager_uid) != '' AND TRIM(d.company_id) != '' AND TRIM(d.cloud_id) != '' AND d.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM pharmacy_visits p WHERE p.user_id = :uid AND TRIM(p.manager_uid) != '' AND TRIM(p.company) != '' AND TRIM(p.cloud_id) != '' AND p.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM daily_call_reports r WHERE TRIM(r.manager_uid) != '' AND TRIM(r.company) != '' AND TRIM(r.cloud_id) != '' AND r.sync_status = 'PENDING' AND (r.user_id = :uid OR (r.manager_uid = :uid AND r.status = 'REVIEWED'))) +
+        (SELECT COUNT(*) FROM mpo_target_allocations t WHERE t.manager_uid = :uid AND TRIM(t.company) != '' AND TRIM(t.id) != '' AND t.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM joint_fieldwork j WHERE j.manager_uid = :uid AND TRIM(j.company) != '' AND TRIM(j.cloud_id) != '' AND j.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM asm_issues i WHERE i.manager_uid = :uid AND TRIM(i.company) != '' AND TRIM(i.cloud_id) != '' AND i.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM team_meetings m WHERE m.manager_uid = :uid AND TRIM(m.company) != '' AND TRIM(m.cloud_id) != '' AND m.sync_status = 'PENDING')""")
+    fun observePendingFieldCount(uid: String): Flow<Int>
+    @Query("""SELECT
+        (SELECT COUNT(*) FROM doctor_visits d WHERE d.user_id = :uid AND TRIM(d.manager_uid) != '' AND TRIM(d.company_id) != '' AND TRIM(d.cloud_id) != '' AND d.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM pharmacy_visits p WHERE p.user_id = :uid AND TRIM(p.manager_uid) != '' AND TRIM(p.company) != '' AND TRIM(p.cloud_id) != '' AND p.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM daily_call_reports r WHERE TRIM(r.manager_uid) != '' AND TRIM(r.company) != '' AND TRIM(r.cloud_id) != '' AND r.sync_status = 'PENDING' AND (r.user_id = :uid OR (r.manager_uid = :uid AND r.status = 'REVIEWED'))) +
+        (SELECT COUNT(*) FROM mpo_target_allocations t WHERE t.manager_uid = :uid AND TRIM(t.company) != '' AND TRIM(t.id) != '' AND t.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM joint_fieldwork j WHERE j.manager_uid = :uid AND TRIM(j.company) != '' AND TRIM(j.cloud_id) != '' AND j.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM asm_issues i WHERE i.manager_uid = :uid AND TRIM(i.company) != '' AND TRIM(i.cloud_id) != '' AND i.sync_status = 'PENDING') +
+        (SELECT COUNT(*) FROM team_meetings m WHERE m.manager_uid = :uid AND TRIM(m.company) != '' AND TRIM(m.cloud_id) != '' AND m.sync_status = 'PENDING')""")
+    suspend fun pendingFieldCount(uid: String): Int
+
+    // Pending work is selected using capture-time tenant and owner snapshots.
+    // The worker must also compare the manager against fresh server membership.
+    @Query("SELECT * FROM doctor_visits WHERE user_id = :uid AND company_id = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingCalls(uid: String, company: String): List<DoctorVisitEntity>
+    @Query("SELECT * FROM pharmacy_visits WHERE user_id = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingPharmacies(uid: String, company: String): List<PharmacyVisitEntity>
+    @Query("SELECT * FROM daily_call_reports WHERE user_id = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingMpoReports(uid: String, company: String): List<DailyCallReportEntity>
+    @Query("SELECT * FROM daily_call_reports WHERE manager_uid = :uid AND company = :company AND status = 'REVIEWED' AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingReviews(uid: String, company: String): List<DailyCallReportEntity>
+    @Query("SELECT * FROM mpo_target_allocations WHERE manager_uid = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingTargets(uid: String, company: String): List<MpoTargetAllocationEntity>
+    @Query("SELECT * FROM joint_fieldwork WHERE manager_uid = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingJoint(uid: String, company: String): List<JointFieldworkEntity>
+    @Query("SELECT * FROM asm_issues WHERE manager_uid = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingIssues(uid: String, company: String): List<AsmIssueEntity>
+    @Query("SELECT * FROM team_meetings WHERE manager_uid = :uid AND company = :company AND sync_status = 'PENDING' ORDER BY id")
+    suspend fun pendingMeetings(uid: String, company: String): List<TeamMeetingEntity>
+
+    // Imported calls have no local target or prescription. Reserve a negative
+    // target key so the legacy (target_id, prescription_id) index stays unique.
+    @Query("SELECT COALESCE(MIN(target_id), 0) - 1 FROM doctor_visits WHERE target_id < 0")
+    suspend fun nextImportedCallTargetId(): Long
+    @Upsert suspend fun saveCall(row: DoctorVisitEntity): Long
+    @Query("SELECT * FROM doctor_visits WHERE id = :id") suspend fun callById(id: Long): DoctorVisitEntity?
+    @Query("SELECT * FROM pharmacy_visits WHERE id = :id") suspend fun pharmacyById(id: Long): PharmacyVisitEntity?
+    @Query("SELECT * FROM daily_call_reports WHERE id = :id") suspend fun reportById(id: Long): DailyCallReportEntity?
+    @Query("SELECT * FROM mpo_target_allocations WHERE id = :id") suspend fun targetById(id: String): MpoTargetAllocationEntity?
+    @Query("SELECT * FROM joint_fieldwork WHERE id = :id") suspend fun jointById(id: Long): JointFieldworkEntity?
+    @Query("SELECT * FROM asm_issues WHERE id = :id") suspend fun issueById(id: Long): AsmIssueEntity?
+    @Query("SELECT * FROM team_meetings WHERE id = :id") suspend fun meetingById(id: Long): TeamMeetingEntity?
+    @Query("SELECT * FROM daily_call_reports WHERE company = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun reportByCloud(company: String, cloudId: String): DailyCallReportEntity?
+    @Query("SELECT * FROM doctor_visits WHERE company_id = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun callByCloud(company: String, cloudId: String): DoctorVisitEntity?
+    @Query("SELECT * FROM pharmacy_visits WHERE company = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun pharmacyByCloud(company: String, cloudId: String): PharmacyVisitEntity?
+    @Query("SELECT * FROM joint_fieldwork WHERE company = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun jointByCloud(company: String, cloudId: String): JointFieldworkEntity?
+    @Query("SELECT * FROM asm_issues WHERE company = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun issueByCloud(company: String, cloudId: String): AsmIssueEntity?
+    @Query("SELECT * FROM team_meetings WHERE company = :company AND cloud_id = :cloudId LIMIT 1")
+    suspend fun meetingByCloud(company: String, cloudId: String): TeamMeetingEntity?
+    @Upsert suspend fun savePharmacy(row: PharmacyVisitEntity): Long
+    @Upsert suspend fun saveReport(row: DailyCallReportEntity): Long
+    @Upsert suspend fun saveTarget(row: MpoTargetAllocationEntity)
+    @Upsert suspend fun saveJoint(row: JointFieldworkEntity): Long
+    @Upsert suspend fun saveIssue(row: AsmIssueEntity): Long
+    @Upsert suspend fun saveMeeting(row: TeamMeetingEntity): Long
+    @Query("SELECT * FROM team_members_cache WHERE uid = :mpo AND company = :company AND manager_uid = :manager AND active = 1 LIMIT 1")
+    suspend fun assignedMember(manager: String, company: String, mpo: String): TeamMemberCacheEntity?
+    @Upsert suspend fun saveTeamMember(row: TeamMemberCacheEntity)
+    @Upsert suspend fun saveTeamMembers(rows: List<TeamMemberCacheEntity>)
+    @Query("DELETE FROM team_members_cache WHERE company = :company AND manager_uid = :manager")
+    suspend fun clearTeam(company: String, manager: String)
+
+    @Query("SELECT * FROM pharmacy_visits WHERE user_id = :uid AND company = :company ORDER BY visited_at DESC")
+    fun pharmacyForMpo(uid: String, company: String): Flow<List<PharmacyVisitEntity>>
+    @Query("SELECT * FROM pharmacy_visits WHERE manager_uid = :manager AND company = :company AND (:mpo = '' OR user_id = :mpo) ORDER BY visited_at DESC")
+    fun pharmacyForManager(manager: String, company: String, mpo: String): Flow<List<PharmacyVisitEntity>>
+    @Query("SELECT * FROM daily_call_reports WHERE user_id = :uid AND company = :company ORDER BY report_date DESC")
+    fun reportsForMpo(uid: String, company: String): Flow<List<DailyCallReportEntity>>
+    @Query("SELECT * FROM daily_call_reports WHERE manager_uid = :manager AND company = :company AND (:mpo = '' OR user_id = :mpo) ORDER BY report_date DESC")
+    fun reportsForManager(manager: String, company: String, mpo: String): Flow<List<DailyCallReportEntity>>
+    @Query("SELECT * FROM mpo_target_allocations WHERE mpo_uid = :uid AND company = :company ORDER BY month DESC")
+    fun targetsForMpo(uid: String, company: String): Flow<List<MpoTargetAllocationEntity>>
+    @Query("SELECT * FROM mpo_target_allocations WHERE manager_uid = :manager AND company = :company AND (:mpo = '' OR mpo_uid = :mpo) ORDER BY month DESC")
+    fun targetsForManager(manager: String, company: String, mpo: String): Flow<List<MpoTargetAllocationEntity>>
+    @Query("SELECT * FROM team_members_cache WHERE manager_uid = :manager AND company = :company AND active = 1 ORDER BY display_name")
+    fun team(manager: String, company: String): Flow<List<TeamMemberCacheEntity>>
+    @Query("SELECT * FROM joint_fieldwork WHERE manager_uid = :manager AND company = :company AND (:mpo = '' OR mpo_uid = :mpo) ORDER BY created_at DESC")
+    fun jointForManager(manager: String, company: String, mpo: String): Flow<List<JointFieldworkEntity>>
+    @Query("SELECT * FROM asm_issues WHERE manager_uid = :manager AND company = :company AND (:mpo = '' OR related_mpo_uid = :mpo) ORDER BY updated_at DESC")
+    fun issuesForManager(manager: String, company: String, mpo: String): Flow<List<AsmIssueEntity>>
+    @Query("SELECT * FROM team_meetings WHERE manager_uid = :manager AND company = :company ORDER BY created_at DESC")
+    fun meetingsForManager(manager: String, company: String): Flow<List<TeamMeetingEntity>>
+    @Query("SELECT * FROM doctor_visits WHERE user_id = :uid AND company_id = :company ORDER BY visited_at DESC")
+    fun callsForMpo(uid: String, company: String): Flow<List<DoctorVisitEntity>>
+    @Query("SELECT * FROM doctor_visits WHERE manager_uid = :manager AND company_id = :company AND (:mpo = '' OR user_id = :mpo) ORDER BY visited_at DESC")
+    fun callsForManager(manager: String, company: String, mpo: String): Flow<List<DoctorVisitEntity>>
+    @Query("SELECT * FROM prescriptions WHERE user_id = :manager AND company_id = :company AND manager_uid = :manager AND (:mpo = '' OR creator_uid = :mpo) ORDER BY created_at DESC")
+    fun scansForManager(company: String, manager: String, mpo: String): Flow<List<PrescriptionEntity>>
 }

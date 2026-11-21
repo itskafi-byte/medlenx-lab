@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,19 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenHelp: () -> Unit = {},
 ) {
+    val member by vm.membership.collectAsState()
+    val isAsm = member?.active == true && member?.role == com.medlenx.lab.data.model.UserRole.AM_ASM
+    val teamFlow = remember(member?.uid, member?.companyId, isAsm) {
+        if (isAsm && member != null) vm.fieldDao.team(member!!.uid, member!!.companyId)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+    val team by teamFlow.collectAsState(initial = emptyList())
+    val targetFlow = remember(member?.uid, member?.companyId, isAsm) {
+        if (!isAsm && member != null) vm.fieldDao.targetsForMpo(member!!.uid, member!!.companyId)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }
+    val allocations by targetFlow.collectAsState(initial = emptyList())
+    val activeAllocation = allocations.firstOrNull { it.month == java.time.YearMonth.now().toString() && it.syncStatus == "UPLOADED" }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.selectAvatar(uri)
     }
@@ -214,13 +228,25 @@ fun SettingsScreen(
                 onSelected = vm::updateRole, display = { vm.roleLabels[it] ?: it },
             )
 
+            Text(if (member?.active == true) "Server Verified: ${member!!.role.shortLabel}" else "Awaiting server verification",
+                color = Mlx.Brand600, style = MlxType.BodySmall)
+            Text("Cloud access and supervisor assignment are controlled by your company admin. Changing the local role does not grant access or supervisor mode.",
+                color = Mlx.Text500, style = MlxType.BodySmall)
+            if (isAsm) {
+                Text("Zone: ${member?.zone.orEmpty().ifBlank { "Not assigned" }} · District: ${member?.district.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
+                Text("Assigned team: ${team.count()} MPOs", style = MlxType.BodySmall)
+            } else {
+                Text("Territory: ${member?.territory.orEmpty().ifBlank { vm.territory.ifBlank { "Not assigned" } }} · District: ${member?.district.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
+                Text("Upazila: ${member?.upazila.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
+                Text("Assigned supervisor: ${member?.managerName ?: member?.managerUid ?: "Not assigned"}", style = MlxType.BodySmall)
+                FieldLabel("Daily Scan Target")
+                MlxTextField(value = vm.dailyTarget, onValueChange = vm::updateDailyTarget,
+                    keyboardType = KeyboardType.Number, modifier = Modifier.fillMaxWidth())
+                if (activeAllocation != null) Text("AM/ASM allocation: ${activeAllocation!!.dailyRxTarget} daily / ${activeAllocation!!.monthlyRxTarget} monthly", style = MlxType.BodySmall)
+            }
             Spacer(Modifier.height(MlxD.Space4))
 
-            FieldLabel("Daily Scan Target")
-            MlxTextField(value = vm.dailyTarget, onValueChange = vm::updateDailyTarget,
-                keyboardType = KeyboardType.Number, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(MlxD.Space4))
-
+            if (!isAsm) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -296,6 +322,7 @@ fun SettingsScreen(
                 }
             }
 
+            }
             Spacer(Modifier.height(MlxD.Space4))
             vm.error?.let { MlxErrorLine(it, Modifier.padding(bottom = MlxD.Space2)) }
             if (vm.saved) {
@@ -328,13 +355,13 @@ fun SettingsScreen(
             if (pending == null) {
                 Text("Checking pending uploads…", style = MlxType.BodySmall, color = Mlx.Text500)
             } else if (pending > 0) {
-                Text("Sync in progress. Please wait for $pending pending scans to upload before signing out.",
+                Text("Sync in progress. Please wait for $pending pending scan or field records to upload before signing out.",
                     style = MlxType.BodySmall, color = Mlx.Warn600)
                 if (vm.syncTrouble) {
-                    Text("A sync attempt failed or has repeatedly retried. Check your connection, or use Clear Trapped Local Data below to remove unsynced scans before signing out.",
+                    Text("A scan sync attempt failed or has repeatedly retried. Check your connection. Clear Trapped Local Data removes eligible scans only, not field records.",
                         style = MlxType.BodySmall, color = MaterialTheme.colorScheme.error)
                 }
-                Text("If scans have no assigned company, use Assign & Sync on the Scan screen. You can also clear unsynced local data under Advanced.",
+                Text("Field records without a capture-time supervisor cannot be rerouted automatically; contact your administrator.",
                     style = MlxType.Footnote, color = Mlx.Text500)
             }
             vm.signOutError?.let { Text(it, style = MlxType.BodySmall, color = MaterialTheme.colorScheme.error) }

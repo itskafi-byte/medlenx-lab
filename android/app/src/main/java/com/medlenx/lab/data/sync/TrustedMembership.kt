@@ -8,6 +8,13 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.medlenx.lab.BuildConfig
 import com.medlenx.lab.data.local.UserCaptureFiles
+import com.medlenx.lab.data.model.ServerRolePolicy
+import com.medlenx.lab.data.model.TrustedMemberSession
+import com.medlenx.lab.data.model.UserRole
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 
 /** Company IDs originate only in administrator-managed Firestore documents. */
@@ -27,25 +34,73 @@ object TrustedMembership {
 
     fun cachedCompany(context: Context, uid: String): String = prefs(context, uid).getString("company", "").orEmpty()
 
-    /** Never treat editable Settings or the device-wide Firestore document cache as authority. */
-    suspend fun refresh(context: Context, uid: String): String? {
+    /** Last verified metadata is for immutable capture attribution, not cloud authorization. */
+    fun cachedSnapshot(context: Context, uid: String): TrustedMemberSession? {
+        val p = prefs(context, uid)
+        val company = p.getString("company", "").orEmpty()
+        val role = ServerRolePolicy.parseActiveRole(true, p.getString("role", null)) ?: return null
+        if (company.isBlank()) return null
+        return TrustedMemberSession(uid, company, role, p.getString("managerUid", null),
+            p.getString("managerName", null), p.getString("zone", "").orEmpty(),
+            p.getString("district", "").orEmpty(), p.getString("territory", "").orEmpty(),
+            p.getString("displayName", "").orEmpty(), p.getString("employeeId", "").orEmpty(),
+            upazila = p.getString("upazila", "").orEmpty())
+    }
+
+    private val _session = MutableStateFlow<TrustedMemberSession?>(null)
+    val session: StateFlow<TrustedMemberSession?> = _session.asStateFlow()
+
+    /** Clear account-scoped UI state immediately on sign-out or account switch. */
+    fun clearSession() { _session.value = null }
+
+    /** Never treat editable Settings or the device-wide Firestore cache as authority. */
+    suspend fun refresh(context: Context, uid: String): String? = refreshSession(context, uid)?.companyId
+
+    suspend fun refreshSession(context: Context, uid: String): TrustedMemberSession? {
         val app = firebase(context) ?: return null
-        if (FirebaseAuth.getInstance(app).currentUser?.uid != uid) return null
+        val auth = FirebaseAuth.getInstance(app)
+        if (auth.currentUser?.uid != uid) return null
         val db = FirebaseFirestore.getInstance(app)
         val user = db.collection("users").document(uid).get(Source.SERVER).await()
         val company = user.getString("companyId").orEmpty()
         if (company.isBlank() || company.contains('/') || company == "." || company == "..") {
-            prefs(context, uid).edit().remove("company").apply()
+            if (auth.currentUser?.uid == uid) {
+                prefs(context, uid).edit().remove("company").apply()
+                if (_session.value?.uid == uid) _session.value = null
+            }
             return null
         }
-        val member = db.collection("companies").document(company).collection("members").document(uid)
-            .get(Source.SERVER).await()
-        if (member.getBoolean("active") != true || member.getString("displayName").isNullOrBlank()) {
-            prefs(context, uid).edit().remove("company").apply()
+        val members = db.collection("companies").document(company).collection("members")
+        val member = members.document(uid).get(Source.SERVER).await()
+        val role = ServerRolePolicy.parseActiveRole(member.getBoolean("active"), member.getString("role"))
+        val name = member.getString("displayName").orEmpty()
+        if (role == null || name.isBlank()) {
+            if (auth.currentUser?.uid == uid) {
+                prefs(context, uid).edit().remove("company").apply()
+                if (_session.value?.uid == uid) _session.value = null
+            }
             return null
         }
-        if (FirebaseAuth.getInstance(app).currentUser?.uid != uid) return null
-        prefs(context, uid).edit().putString("company", company).apply()
-        return company
+        val managerUid = member.getString("managerUid")?.trim()?.takeIf {
+            it.isNotEmpty() && '/' !in it && it != "." && it != ".."
+        }
+        // Name is presentation only; failure to read it never grants privileges.
+        val managerName = if (role == UserRole.MPO && managerUid != null) {
+            try { members.document(managerUid).get(Source.SERVER).await().getString("displayName") }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        } else null
+        if (auth.currentUser?.uid != uid) return null
+        val snapshot = TrustedMemberSession(uid, company, role, managerUid, managerName,
+            member.getString("zone").orEmpty(), member.getString("district").orEmpty(),
+            member.getString("territory").orEmpty(), name, member.getString("employeeId").orEmpty(),
+            upazila = member.getString("upazila").orEmpty())
+        prefs(context, uid).edit().putString("company", company).putString("role", role.code)
+            .putString("managerUid", managerUid).putString("managerName", managerName)
+            .putString("zone", snapshot.zone).putString("district", snapshot.district)
+            .putString("territory", snapshot.territory).putString("displayName", snapshot.displayName)
+            .putString("employeeId", snapshot.employeeId).putString("upazila", snapshot.upazila).apply()
+        _session.value = snapshot
+        return snapshot
     }
 }

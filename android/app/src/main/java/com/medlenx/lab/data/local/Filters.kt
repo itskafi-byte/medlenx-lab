@@ -56,7 +56,7 @@ data class FilterState(
  * This deliberately differs from the web's current-doctor specialty behavior.
  */
 const val RX_FILTER_SQL =
-    " AND p.user_id = :currentUid" +
+    " AND p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)" +
     " AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1)" +
     " AND (:district IS NULL OR :district = '' OR p.district = :district)" +
         " AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)" +
@@ -66,7 +66,7 @@ const val RX_FILTER_SQL =
 
 /** Export uses the same user-scoped prescription snapshot filters. */
 const val RX_FILTER_SQL_SNAPSHOT =
-    " AND p.user_id = :currentUid" +
+    " AND p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid)" +
     " AND (:district IS NULL OR :district = '' OR p.district = :district)" +
         " AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)" +
         " AND (:specialty IS NULL OR :specialty = '' OR p.doctor_specialty = :specialty)" +

@@ -33,6 +33,42 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 object Migrations {
 
+    /** Add field-work storage without modifying previous migrations or the FTS index. */
+    val MIGRATION_18_19 = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `officer_profile` ADD COLUMN `manager_uid` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `officer_profile` ADD COLUMN `manager_name` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `officer_profile` ADD COLUMN `zone` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `manager_uid` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `creator_uid` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `creator_name` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `creator_territory` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `geo_district` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `territory_verdict` TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `company_id` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `cloud_id` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `manager_uid` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `specialty` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `session` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `detailed_brands` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `samples_distributed` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `literature_left` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `competitor_notes` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `lat` REAL")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `lng` REAL")
+            db.execSQL("ALTER TABLE `doctor_visits` ADD COLUMN `sync_status` TEXT NOT NULL DEFAULT 'LOCAL_ONLY'")
+            db.execSQL("UPDATE `officer_profile` SET `role` = CASE WHEN UPPER(TRIM(`role`)) IN ('AM_ASM','AM','ASM','AREA MANAGER','AREA SALES MANAGER','RSM','MANAGER') THEN 'AM_ASM' ELSE 'MPO' END")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `pharmacy_visits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cloud_id` TEXT NOT NULL, `user_id` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `company` TEXT NOT NULL, `pharmacy_name` TEXT NOT NULL, `chemist_name` TEXT NOT NULL, `territory` TEXT NOT NULL, `district` TEXT NOT NULL, `lat` REAL, `lng` REAL, `stock_status` TEXT NOT NULL, `out_of_stock_brands` TEXT NOT NULL, `fast_moving_competitor` TEXT NOT NULL, `order_amount_bdt` REAL NOT NULL, `notes` TEXT NOT NULL, `visited_at` INTEGER NOT NULL, `sync_status` TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `daily_call_reports` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cloud_id` TEXT NOT NULL, `user_id` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `company` TEXT NOT NULL, `report_date` TEXT NOT NULL, `morning_doctor_calls` INTEGER NOT NULL, `evening_doctor_calls` INTEGER NOT NULL, `pharmacy_visits_count` INTEGER NOT NULL, `rx_scanned_count` INTEGER NOT NULL, `orders_booked_bdt` REAL NOT NULL, `market_feedback` TEXT NOT NULL, `status` TEXT NOT NULL, `asm_feedback` TEXT NOT NULL, `submitted_at` INTEGER, `reviewed_at` INTEGER, `sync_status` TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `mpo_target_allocations` (`id` TEXT NOT NULL, `company` TEXT NOT NULL, `mpo_uid` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `month` TEXT NOT NULL, `daily_rx_target` INTEGER NOT NULL, `monthly_rx_target` INTEGER NOT NULL, `brand_targets_json` TEXT NOT NULL, `updated_by` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `sync_status` TEXT NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `joint_fieldwork` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cloud_id` TEXT NOT NULL, `company` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `mpo_uid` TEXT NOT NULL, `mpo_name` TEXT NOT NULL, `date` TEXT NOT NULL, `territory` TEXT NOT NULL, `doctors_visited` TEXT NOT NULL, `pitch_rating` INTEGER NOT NULL, `discipline_rating` INTEGER NOT NULL, `coaching_notes` TEXT NOT NULL, `action_items` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `sync_status` TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `asm_issues` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cloud_id` TEXT NOT NULL, `company` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `related_mpo_uid` TEXT NOT NULL, `category` TEXT NOT NULL, `title` TEXT NOT NULL, `account_or_depot_name` TEXT NOT NULL, `details` TEXT NOT NULL, `priority` TEXT NOT NULL, `status` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `sync_status` TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `team_meetings` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cloud_id` TEXT NOT NULL, `company` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `title` TEXT NOT NULL, `meeting_type` TEXT NOT NULL, `date` TEXT NOT NULL, `attendee_mpo_uids_json` TEXT NOT NULL, `new_product_launches` TEXT NOT NULL, `promo_materials_distributed` TEXT NOT NULL, `strategy_notes` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `sync_status` TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `team_members_cache` (`uid` TEXT NOT NULL, `company` TEXT NOT NULL, `manager_uid` TEXT NOT NULL, `display_name` TEXT NOT NULL, `employee_id` TEXT NOT NULL, `territory` TEXT NOT NULL, `district` TEXT NOT NULL, `avatar_id` TEXT NOT NULL, `daily_rx_target` INTEGER NOT NULL, `active` INTEGER NOT NULL, `last_active_at` INTEGER, PRIMARY KEY(`uid`, `company`, `manager_uid`))")
+        }
+    }
+
+
     /** Create and populate the Room-managed external-content FTS4 index. */
     val MIGRATION_16_17 = object : Migration(16, 17) {
         override fun migrate(db: SupportSQLiteDatabase) {

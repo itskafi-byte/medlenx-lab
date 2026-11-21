@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +81,8 @@ import kotlinx.coroutines.isActive
 fun ScanHome(
     vm: ScanViewModel,
     hubVm: HubViewModel,
+    fieldVm: com.medlenx.lab.ui.screens.field.FieldWorkViewModel,
+    onOpenField: () -> Unit,
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onOpenAudit: (RecentRxRow) -> Unit,
@@ -88,6 +91,15 @@ fun ScanHome(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val membership by fieldVm.graph.deviceState.memberSession.collectAsState()
+    val member = membership?.takeIf { it.uid == fieldVm.uid } ?: fieldVm.captureMember()
+    val company = member?.companyId.orEmpty()
+    val targetFlow = remember(fieldVm.uid, company) {
+        if (company.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList()) else fieldVm.dao.targetsForMpo(fieldVm.uid, company)
+    }
+    val allocations by targetFlow.collectAsState(initial = emptyList())
+    val allocation = allocations.firstOrNull { it.month == java.time.YearMonth.now().toString() && it.syncStatus == "UPLOADED" }
+    val activeTarget = allocation?.dailyRxTarget?.takeIf { it > 0 } ?: vm.dailyTarget
     var selected by remember { mutableStateOf<PrescriptionEntity?>(null) }
     vm.claimCompany?.let { company ->
         AlertDialog(
@@ -135,7 +147,8 @@ fun ScanHome(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     CaptureHero(onCamera, onGallery)
                     if (vm.online && vm.queuedScans > 0) Button(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
-                    DailyTargetCard(vm)
+                    com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
+                    DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                     MonthlyBrandTargets(vm.monthlyBrandKpis)
                     TopDoctorsSummary(vm.weeklyTopDoctors)
                     ClaimAuditsCard(vm)
@@ -152,7 +165,8 @@ fun ScanHome(
             ) {
                 CaptureHero(onCamera, onGallery)
                 if (vm.online && vm.queuedScans > 0) Button(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
-                DailyTargetCard(vm)
+                com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
+                DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                 MonthlyBrandTargets(vm.monthlyBrandKpis)
                 TopDoctorsSummary(vm.weeklyTopDoctors)
                 ClaimAuditsCard(vm)
@@ -215,8 +229,8 @@ private fun CaptureHero(onCamera: () -> Unit, onGallery: () -> Unit) {
 }
 
 @Composable
-private fun DailyTargetCard(vm: ScanViewModel) {
-    val progress = (vm.todayCount.toFloat() / vm.dailyTarget.coerceAtLeast(1)).coerceIn(0f, 1f)
+private fun DailyTargetCard(vm: ScanViewModel, target: Int, monthlyTarget: Int?) {
+    val progress = (vm.todayCount.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f)
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,7 +244,7 @@ private fun DailyTargetCard(vm: ScanViewModel) {
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(vm.todayCount.toString(), style = MlxType.KpiValue.copy(fontSize = 38.sp, lineHeight = 44.sp))
-                Text("/ ${vm.dailyTarget}", style = MlxType.CardTitle, color = Mlx.Text500, modifier = Modifier.padding(bottom = 5.dp))
+                Text("/ $target", style = MlxType.CardTitle, color = Mlx.Text500, modifier = Modifier.padding(bottom = 5.dp))
             }
             Box(
                 Modifier.fillMaxWidth().height(16.dp).clip(CircleShape).background(Mlx.Brand200)
@@ -239,7 +253,7 @@ private fun DailyTargetCard(vm: ScanViewModel) {
                 Box(Modifier.fillMaxWidth(progress).height(16.dp).clip(CircleShape)
                     .background(Mlx.Cyan500))
             }
-            Text("Your scans · change your target in Settings", style = MlxType.Footnote, color = Mlx.Text500)
+            Text(if (monthlyTarget != null) "AM/ASM allocation · monthly target $monthlyTarget" else "Your scans · change your target in Settings", style = MlxType.Footnote, color = Mlx.Text500)
         }
     }
 }

@@ -1,129 +1,149 @@
-// Run against a Firestore emulator; see README.md. No production project is used.
+// Synthetic emulator fixtures ONLY. Never point these tests at a live project.
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, collection, getDocs, query, where, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 
 let env;
-const id = '12345678-1234-4123-8123-123456789abc';
-const scan = (name, uid) => ({scanId: id, doctorName: 'Dr Test', doctorSpecialty: 'General',
-  territory: 'Test', medicines: [{brand: 'Test', generic: 'Test', confidence: 1}],
-  scannedBy: name, createdByUid: uid, timestamp: serverTimestamp()});
+const company = 'company-a';
+const uuid = '12345678-1234-4123-8123-123456789abc';
+const person = (name, role, managerUid = null, active = true) => ({ active, displayName: name, role, managerUid });
+const scan = (owner, manager) => ({ scanId: uuid, doctorName: 'Synthetic', doctorSpecialty: 'General', territory: 'Test',
+  medicines: [], scannedBy: 'Alice', createdByUid: owner, creatorRole: 'MPO', managerUid: manager,
+  creatorName: 'Alice', creatorTerritory: 'Test', timestamp: serverTimestamp() });
+const member = (db, uid, c = company) => doc(db, `companies/${c}/members/${uid}`);
+const ref = (db, kind, id, c = company) => doc(db, `companies/${c}/${kind}/${id}`);
 
 before(async () => {
-  env = await initializeTestEnvironment({projectId: 'demo-medlenx',
-    firestore: {rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8')}});
+  env = await initializeTestEnvironment({ projectId: 'demo-medlenx',
+    firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') } });
 });
 after(async () => { await env?.cleanup(); });
 beforeEach(async () => {
   await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async context => {
-    const db = context.firestore();
-    await setDoc(doc(db, 'users/alice'), {companyId: 'company-a'});
-    await setDoc(doc(db, 'users/bob'), {companyId: 'company-b'});
-    await setDoc(doc(db, 'users/charlie'), {companyId: 'company-a'});
-    await setDoc(doc(db, 'companies/company-a/members/alice'), {active: true, displayName: 'Alice'});
-    await setDoc(doc(db, 'companies/company-b/members/bob'), {active: true, displayName: 'Bob'});
-    await setDoc(doc(db, 'companies/company-a/members/charlie'), {active: true, displayName: 'Charlie'});
-    await setDoc(doc(db, 'companies/company-a/team_scans/old'), {doctorName: 'Dr Test'});
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    for (const [uid, c, data] of [
+      ['manager', company, person('Manager', 'AM_ASM')],
+      ['othermanager', company, person('Other Manager', 'AM_ASM')],
+      ['alice', company, person('Alice', 'MPO', 'manager')],
+      ['bob', company, person('Bob', 'MPO', 'othermanager')],
+      ['norole', company, { active: true, displayName: 'No Role', managerUid: 'manager' }],
+      ['inactive', company, person('Inactive', 'MPO', 'manager', false)],
+      ['outsider', 'company-b', person('Outside', 'MPO', 'othermanager')],
+    ]) {
+      await setDoc(doc(db, `users/${uid}`), { companyId: c });
+      await setDoc(member(db, uid, c), data);
+    }
+    await setDoc(ref(db, 'team_scans', 'legacy'), { createdByUid: 'alice', doctorName: 'Synthetic' });
+    await setDoc(ref(db, 'team_scans', 'assigned'), { createdByUid: 'alice', managerUid: 'manager' });
+    await setDoc(ref(db, 'team_scans', 'other'), { createdByUid: 'bob', managerUid: 'othermanager' });
+    for (const kind of ['dcr_reports', 'doctor_calls', 'pharmacy_visits']) {
+      await setDoc(ref(db, kind, 'mine'), { mpoUid: 'alice', managerUid: 'manager', status: 'SUBMITTED', asmFeedback: '', reviewedAt: null });
+      await setDoc(ref(db, kind, 'other'), { mpoUid: 'bob', managerUid: 'othermanager', status: 'SUBMITTED', asmFeedback: '', reviewedAt: null });
+    }
   });
 });
 
-test('members can read their own assignment and team, not another team', async () => {
-  const db = env.authenticatedContext('alice').firestore();
-  await assertSucceeds(getDoc(doc(db, 'users/alice')));
-  await assertFails(getDoc(doc(db, 'users/bob')));
-  await assertSucceeds(getDocs(collection(db, 'companies/company-a/team_scans')));
-  await assertFails(getDocs(collection(db, 'companies/company-b/team_scans')));
-});
-test('members cannot self-assign a company or provision membership', async () => {
-  const db = env.authenticatedContext('alice').firestore();
-  await assertFails(setDoc(doc(db, 'users/alice'), {companyId: 'company-b'}));
-  await assertFails(setDoc(doc(db, 'companies/company-b/members/alice'), {active: true, displayName: 'Alice'}));
-});
-test('create is attributed, scoped and append-only', async () => {
-  const db = env.authenticatedContext('alice').firestore();
-  const own = doc(db, 'companies/company-a/team_scans', id);
-  await assertFails(setDoc(doc(db, 'companies/company-b/team_scans', id), scan('Alice', 'alice')));
-  await assertFails(setDoc(own, scan('Bob', 'alice')));
-  await assertFails(setDoc(own, {...scan('Alice', 'alice'), photo: 'image'}));
-  await assertSucceeds(setDoc(own, scan('Alice', 'alice')));
-  await assertFails(setDoc(own, scan('Alice', 'alice')));
-});
-test('revoked membership denies access', async () => {
-  await env.withSecurityRulesDisabled(async context => {
-    await setDoc(doc(context.firestore(), 'companies/company-a/members/alice'), {active: false, displayName: 'Alice'});
-  });
-  const db = env.authenticatedContext('alice').firestore();
-  await assertFails(getDocs(collection(db, 'companies/company-a/team_scans')));
-  await assertFails(setDoc(doc(db, 'companies/company-a/team_scans', id), scan('Alice', 'alice')));
-});
-
-const profile = {company: 'Display company', employeeId: 'E1', fullName: 'Alice',
-  designation: 'MPO', division: 'Dhaka', territory: 'Test', portfolio: 'General',
-  dailyTarget: 10, monthlyTarget: [{brand: 'Example', target: 4}]};
-test('profile merge is self-only and preserves administrator assignment', async () => {
+test('only an active MPO can create an attributed scan', async () => {
   const alice = env.authenticatedContext('alice').firestore();
-  await assertSucceeds(setDoc(doc(alice, 'users/alice'), {officerProfile: profile}, {merge: true}));
-  const snap = await assertSucceeds(getDoc(doc(alice, 'users/alice')));
-  if (snap.data().companyId !== 'company-a') throw new Error('companyId changed');
-  await assertFails(setDoc(doc(alice, 'users/alice'), {companyId: 'company-b', officerProfile: profile}, {merge: true}));
-  await assertFails(setDoc(doc(alice, 'users/bob'), {officerProfile: profile}, {merge: true}));
-  await assertFails(setDoc(doc(alice, 'users/alice'), {officerProfile: {...profile, dailyTarget: 0}}, {merge: true}));
-  await assertFails(setDoc(doc(alice, 'users/alice'), {admin: true}, {merge: true}));
-  const newcomer = env.authenticatedContext('newcomer').firestore();
-  await assertSucceeds(setDoc(doc(newcomer, 'users/newcomer'), {officerProfile: profile}, {merge: true}));
-  await assertFails(setDoc(doc(env.authenticatedContext('intruder').firestore(), 'users/intruder'),
-    {companyId: 'company-a', officerProfile: profile}));
+  await assertFails(setDoc(ref(alice, 'team_scans', uuid), scan('alice', 'othermanager')));
+  await assertFails(setDoc(ref(alice, 'team_scans', uuid), scan('bob', 'manager')));
+  await assertSucceeds(setDoc(ref(alice, 'team_scans', uuid), scan('alice', 'manager')));
+  const manager = env.authenticatedContext('manager').firestore();
+  await assertFails(setDoc(ref(manager, 'team_scans', uuid), scan('manager', 'manager')));
 });
 
-test('own history query uses the stored creator field and company boundary', async () => {
+test('scan geo fields are optional, bounded, and immutable', async () => {
   const alice = env.authenticatedContext('alice').firestore();
-  await assertSucceeds(setDoc(doc(alice, 'companies/company-a/team_scans', id), scan('Alice', 'alice')));
-  const own = query(collection(alice, 'companies/company-a/team_scans'), where('createdByUid', '==', 'alice'));
-  const snapshot = await assertSucceeds(getDocs(own));
-  if (snapshot.size !== 1 || snapshot.docs[0].id !== id) throw new Error('own history query failed');
-  await assertFails(getDocs(query(collection(alice, 'companies/company-b/team_scans'), where('createdByUid', '==', 'alice'))));
+  const target = ref(alice, 'team_scans', uuid);
+  const base = scan('alice', 'manager');
+  await assertFails(setDoc(target, { ...base, lat: 91, lng: 90 }));
+  await assertFails(setDoc(target, { ...base, lat: 23.7 }));
+  await assertFails(setDoc(target, { ...base, lat: '23', lng: 90 }));
+  await assertFails(setDoc(target, { ...base, territoryVerdict: 'FAKE' }));
+  await assertFails(setDoc(target, { ...base, geoDistrict: 'x'.repeat(201) }));
+  await assertSucceeds(setDoc(target, { ...base, lat: 23.7, lng: 90.4, geoDistrict: 'Dhaka', upazila: 'Test', territoryVerdict: 'OFF_TERRITORY' }));
+  await assertFails(updateDoc(target, { lat: 24.0 }));
 });
 
-test('capture time is optional for legacy scans and type-checked separately from server upload time', async () => {
-  const db = env.authenticatedContext('alice').firestore();
-  const own = doc(db, 'companies/company-a/team_scans', id);
-  const capture = Timestamp.fromMillis(Date.UTC(2025, 0, 2, 8, 30));
-  await assertFails(setDoc(own, {...scan('Alice', 'alice'), captureTimestamp: 'not a timestamp'}));
-  await assertSucceeds(setDoc(own, {...scan('Alice', 'alice'), captureTimestamp: capture}));
-  const saved = await assertSucceeds(getDoc(own));
-  if (saved.data().captureTimestamp.toMillis() !== capture.toMillis()) throw new Error('capture time was not preserved');
-  if (!(saved.data().timestamp instanceof Timestamp)) throw new Error('upload time is missing');
-  const oldId = '12345678-1234-4123-8123-123456789abd';
-  await assertSucceeds(setDoc(doc(db, 'companies/company-a/team_scans', oldId), {...scan('Alice', 'alice'), scanId: oldId}));
+test('legacy scans belong only to the original creator', async () => {
+  const alice = env.authenticatedContext('alice').firestore();
+  const manager = env.authenticatedContext('manager').firestore();
+  const bob = env.authenticatedContext('bob').firestore();
+  await assertSucceeds(getDoc(ref(alice, 'team_scans', 'legacy')));
+  await assertFails(getDoc(ref(manager, 'team_scans', 'legacy')));
+  await assertFails(getDoc(ref(bob, 'team_scans', 'legacy')));
 });
 
-test('avatar IDs are self-owned, restricted and shared only within the active company', async () => {
+test('manager reads only assigned members and attributed records', async () => {
+  const manager = env.authenticatedContext('manager').firestore();
+  await assertSucceeds(getDoc(member(manager, 'alice')));
+  await assertFails(getDoc(member(manager, 'bob')));
+  await assertSucceeds(getDocs(query(collection(manager, `companies/${company}/members`), where('managerUid', '==', 'manager'), where('active', '==', true))));
+  for (const kind of ['team_scans', 'dcr_reports', 'doctor_calls', 'pharmacy_visits']) {
+    const mine = kind === 'team_scans' ? 'assigned' : 'mine';
+    await assertSucceeds(getDoc(ref(manager, kind, mine)));
+    await assertFails(getDoc(ref(manager, kind, 'other')));
+    await assertSucceeds(getDocs(query(collection(manager, `companies/${company}/${kind}`), where('managerUid', '==', 'manager'))));
+    await assertFails(getDoc(ref(manager, kind, mine, 'company-b')));
+  }
+});
+
+test('manager targets and DCR review are strictly scoped', async () => {
+  const manager = env.authenticatedContext('manager').firestore();
+  const target = { mpoUid: 'alice', managerUid: 'manager', month: '2026-09', dailyRxTarget: 10 };
+  await assertSucceeds(setDoc(ref(manager, 'mpo_targets', 'alice_2026-09'), target));
+  await assertSucceeds(updateDoc(ref(manager, 'mpo_targets', 'alice_2026-09'), { dailyRxTarget: 11 }));
+  await assertFails(setDoc(ref(manager, 'mpo_targets', 'bob_2026-09'), { ...target, mpoUid: 'bob' }));
+  await assertFails(updateDoc(ref(manager, 'dcr_reports', 'mine'), { marketFeedback: 'forged' }));
+  await assertSucceeds(updateDoc(ref(manager, 'dcr_reports', 'mine'), { status: 'REVIEWED', asmFeedback: 'Synthetic', reviewedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(manager, 'dcr_reports', 'other'), { status: 'REVIEWED', asmFeedback: 'x', reviewedAt: serverTimestamp() }));
+});
+
+test('missing role and inactive membership fail closed', async () => {
+  for (const uid of ['norole', 'inactive']) {
+    const db = env.authenticatedContext(uid).firestore();
+    await assertFails(setDoc(ref(db, 'team_scans', uuid), scan(uid, 'manager')));
+    await assertFails(getDoc(ref(db, 'team_scans', 'assigned')));
+    await assertFails(getDoc(ref(db, 'dcr_reports', 'mine')));
+    await assertFails(getDoc(ref(db, 'avatars', uid)));
+    await assertFails(getDoc(doc(db, `companies/${company}`)));
+    await assertFails(getDocs(query(collection(db, `companies/${company}/joint_fieldwork`), where('mpoUid', '==', uid))));
+  }
+});
+
+test('clients cannot modify administrator membership or assignment fields', async () => {
+  const alice = env.authenticatedContext('alice').firestore();
+  for (const patch of [{ role: 'AM_ASM' }, { managerUid: 'othermanager' }, { active: false }, { companyId: 'company-b' }]) {
+    await assertFails(setDoc(member(alice, 'alice'), patch, { merge: true }));
+    await assertFails(setDoc(doc(alice, 'users/alice'), patch, { merge: true }));
+  }
+});
+
+test('private profile and company avatar directory keep existing protection', async () => {
   const alice = env.authenticatedContext('alice').firestore();
   const bob = env.authenticatedContext('bob').firestore();
-  const charlie = env.authenticatedContext('charlie').firestore();
+  const outside = env.authenticatedContext('outsider').firestore();
   const own = doc(alice, 'users/alice');
-  const directory = doc(alice, 'companies/company-a/avatars/alice');
-  await assertFails(setDoc(own, {avatarId: 'https://example.com/tracking'}, {merge: true}));
-  await assertFails(setDoc(own, {avatarId: 'avatar_09'}, {merge: true}));
-  await assertSucceeds(setDoc(own, {avatarId: 'avatar_02'}, {merge: true}));
-  await assertFails(setDoc(directory, {avatarId: 'avatar_01'}));
-  await assertFails(setDoc(directory, {avatarId: 'avatar_02', name: 'private'}));
-  await assertSucceeds(setDoc(directory, {avatarId: 'avatar_02'}));
-  await assertFails(setDoc(doc(bob, 'companies/company-a/avatars/alice'), {avatarId: 'avatar_02'}));
+  const avatar = ref(alice, 'avatars', 'alice');
+  await assertSucceeds(setDoc(own, { avatarId: 'avatar_02' }, { merge: true }));
+  await assertFails(setDoc(avatar, { avatarId: 'avatar_09' }));
+  await assertFails(setDoc(avatar, { avatarId: 'avatar_02', displayName: 'private' }));
+  await assertSucceeds(setDoc(avatar, { avatarId: 'avatar_02' }));
+  await assertSucceeds(getDoc(ref(bob, 'avatars', 'alice')));
+  await assertFails(getDoc(ref(outside, 'avatars', 'alice')));
   await assertFails(getDoc(doc(bob, 'users/alice')));
-  await assertFails(getDocs(collection(bob, 'companies/company-a/avatars')));
-  await assertSucceeds(getDocs(collection(alice, 'companies/company-a/avatars')));
-  await assertSucceeds(getDocs(collection(charlie, 'companies/company-a/avatars')));
-  await assertFails(getDoc(doc(charlie, 'users/alice')));
-  await assertFails(setDoc(doc(charlie, 'companies/company-a/avatars/alice'), {avatarId: 'avatar_02'}));
-  const batch = writeBatch(alice);
-  batch.set(own, {avatarId: 'avatar_03'}, {merge: true});
-  batch.set(directory, {avatarId: 'avatar_03'});
-  await assertSucceeds(batch.commit());
-  await env.withSecurityRulesDisabled(async context => {
-    await setDoc(doc(context.firestore(), 'companies/company-a/members/alice'), {active: false, displayName: 'Alice'});
-  });
-  await assertFails(getDocs(collection(alice, 'companies/company-a/avatars')));
+  await assertFails(setDoc(ref(bob, 'avatars', 'alice'), { avatarId: 'avatar_01' }));
+});
+
+test('MPO DCR may not forge review feedback or tamper with another owner', async () => {
+  const alice = env.authenticatedContext('alice').firestore();
+  const dcr = ref(alice, 'dcr_reports', 'alice_2026-09-01');
+  const data = { mpoUid: 'alice', managerUid: 'manager', reportDate: '2026-09-01', status: 'SUBMITTED', asmFeedback: '', reviewedAt: null };
+  await assertFails(setDoc(dcr, { ...data, asmFeedback: 'forged' }));
+  await assertFails(setDoc(dcr, { ...data, managerUid: 'othermanager' }));
+  await assertSucceeds(setDoc(dcr, data));
+  await assertFails(updateDoc(dcr, { status: 'REVIEWED', asmFeedback: 'forged' }));
+  await assertFails(updateDoc(ref(alice, 'dcr_reports', 'other'), { status: 'SUBMITTED' }));
 });

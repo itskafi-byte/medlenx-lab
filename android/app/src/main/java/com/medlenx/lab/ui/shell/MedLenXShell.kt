@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +43,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.medlenx.lab.data.config.AppGraph
+import com.medlenx.lab.data.model.UserRole
 import com.medlenx.lab.data.model.PitchCompliance
 import com.medlenx.lab.data.repo.Compliance
 import com.medlenx.lab.data.export.ExportDocuments
@@ -55,6 +58,19 @@ import com.medlenx.lab.ui.screens.PendingScreen
 import com.medlenx.lab.ui.screens.analytics.AnalyticsScreen
 import com.medlenx.lab.ui.screens.analytics.FilterSheet
 import com.medlenx.lab.ui.screens.analytics.toRecentRxRows
+import com.medlenx.lab.ui.screens.asm.AsmAnalyticsScreen
+import com.medlenx.lab.ui.screens.asm.AsmDashboardScreen
+import com.medlenx.lab.ui.screens.asm.AsmDashboardViewModel
+import com.medlenx.lab.ui.screens.asm.AsmDashboardViewModelFactory
+import com.medlenx.lab.ui.screens.asm.MpoDetailScreen
+import com.medlenx.lab.ui.screens.asm.MpoDetailViewModel
+import com.medlenx.lab.ui.screens.asm.MpoDetailViewModelFactory
+import com.medlenx.lab.ui.screens.asm.AsmOperationsScreen
+import com.medlenx.lab.ui.screens.asm.AsmOpsViewModel
+import com.medlenx.lab.ui.screens.asm.AsmOpsViewModelFactory
+import com.medlenx.lab.ui.screens.field.FieldWorkScreen
+import com.medlenx.lab.ui.screens.field.FieldWorkViewModel
+import com.medlenx.lab.ui.screens.field.FieldWorkViewModelFactory
 import com.medlenx.lab.ui.screens.help.HelpScreen
 import com.medlenx.lab.ui.screens.help.HelpViewModel
 import com.medlenx.lab.ui.screens.help.HelpViewModelFactory
@@ -137,6 +153,12 @@ fun MedLenXShell(
     val analyticsVm: AnalyticsViewModel = viewModel(
         factory = AnalyticsViewModelFactory(context.applicationContext as Application),
     )
+    val asmVm: AsmDashboardViewModel = viewModel(factory = AsmDashboardViewModelFactory(context.applicationContext as Application))
+    val asmOpsVm: AsmOpsViewModel = viewModel(factory = AsmOpsViewModelFactory(context.applicationContext as Application))
+    val detailVm: MpoDetailViewModel = viewModel(factory = MpoDetailViewModelFactory(context.applicationContext as Application))
+    var opsTab by remember { mutableStateOf(0) }
+    var opsMpo by remember { mutableStateOf("") }
+    val fieldVm: FieldWorkViewModel = viewModel(factory = FieldWorkViewModelFactory(context.applicationContext as Application))
     val settingsVm: SettingsViewModel = viewModel(
         factory = SettingsViewModelFactory(context.applicationContext as Application),
     )
@@ -195,6 +217,18 @@ fun MedLenXShell(
     val hazeState = rememberHazeState()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val selected = Destination.fromRoute(backStackEntry?.destination?.route)
+    val session by appGraph.deviceState.memberSession.collectAsState()
+    val isAsm = session?.active == true && session?.role == UserRole.AM_ASM
+    LaunchedEffect(isAsm, selected) {
+        if (isAsm && (selected == Destination.Scan || selected == Destination.RxAudit || selected == Destination.FieldWork)) {
+            navController.navigate(Destination.AsmDashboard.route) {
+                popUpTo(Destination.Scan.route) { inclusive = true }
+                launchSingleTop = true
+            }
+        } else if (!isAsm && (selected == Destination.AsmDashboard || selected == Destination.AsmOps || selected is Destination.MpoDetail)) {
+            navController.navigate(Destination.Scan.route) { launchSingleTop = true }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -209,10 +243,13 @@ fun MedLenXShell(
                         navController.navigate(Destination.Settings.route) { launchSingleTop = true }
                     },
                     state = topBarState,
+                    roleLabel = if (isAsm) "AM / ASM" else "MPO",
                     avatarUri = settingsVm.avatarUri,
                     avatarId = settingsVm.avatarId,
                     hazeState = hazeState,
                 )
+                if (session == null) Text("Membership awaiting server verification or administrator role provisioning.",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Mlx.Text500)
                 HorizontalDivider(color = Mlx.Brand200, thickness = 1.dp)
             }
         },
@@ -221,6 +258,7 @@ fun MedLenXShell(
                 HorizontalDivider(color = Mlx.Brand200, thickness = 1.dp)
                 MlxBottomNav(
                     selected = selected,
+                    isAsm = isAsm,
                     onSelect = { dest ->
                         navController.navigate(dest.route) {
                             popUpTo(navController.graph.startDestinationId) { saveState = true }
@@ -288,9 +326,11 @@ fun MedLenXShell(
                             // Analytics tab - every AnalyticsScreen branch below it was
                             // unreachable.
                             when (dest) {
-                                Destination.Scan -> ScanScreen(
+                                Destination.Scan -> if (!isAsm) ScanScreen(
                                     vm = scanVm,
                                     hubVm = hubVm,
+                                    fieldVm = fieldVm,
+                                    onOpenField = { navController.navigate(Destination.FieldWork.route) },
                                     onOpenHub = { navController.navigate(Destination.Hub.route) },
                                     onOpenUrl = { url -> openUrl(context, url) },
                                     onOpenAudit = {
@@ -299,7 +339,7 @@ fun MedLenXShell(
                                     recentRows = analyticsVm.recentPrescriptions.toRecentRxRows(scanVm.currentUid, scanVm.officerProfile?.fullName, settingsVm.avatarUri, settingsVm.avatarId),
                                     onSelectPrescription = analyticsVm::showBreakdown,
                                 )
-                                Destination.Analytics -> AnalyticsScreen(
+                                Destination.Analytics -> if (isAsm) AsmAnalyticsScreen(asmVm, analyticsVm) else AnalyticsScreen(
                                     vm = analyticsVm,
                                     currentUid = scanVm.currentUid,
                                     officerName = scanVm.officerProfile?.fullName,
@@ -429,6 +469,11 @@ fun MedLenXShell(
                                             .onFailure(exportFailed)
                                     },
                                 )
+                                Destination.AsmDashboard -> if (isAsm) AsmDashboardScreen(asmVm,
+                                    onInspect = { navController.navigate(Destination.MpoDetail(it).route) },
+                                    onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) })
+                                Destination.AsmOps -> if (isAsm) AsmOperationsScreen(asmVm, asmOpsVm, opsTab, opsMpo)
+                                Destination.FieldWork -> if (!isAsm) FieldWorkScreen(vm = fieldVm)
                                 Destination.Settings -> SettingsScreen(
                                     vm = settingsVm,
                                     onOpenHelp = {
@@ -452,14 +497,19 @@ fun MedLenXShell(
                     ) {
                         HelpScreen(
                             vm = helpVm,
-                            onTryScan = {
-                                navController.navigate(Destination.Scan.route)
-                            },
+                            showScanShortcut = !isAsm,
+                            onTryScan = { if (!isAsm) navController.navigate(Destination.Scan.route) },
                         )
                     }
                 }
 
+                composable("mpo-detail/{mpoUid}") { entry ->
+                    if (isAsm) MpoDetailScreen(asmVm, detailVm, entry.arguments?.getString("mpoUid").orEmpty(),
+                        onTargets = { opsMpo = it; opsTab = 0; navController.navigate(Destination.AsmOps.route) },
+                        onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) })
+                }
                 composable(Destination.RxAudit.route) {
+                    if (!isAsm) {
                     val s = scanVm.state
                     val profile = scanVm.officerProfile
                     // Resolved once, here, rather than in the screen: the audit screen's
@@ -538,6 +588,7 @@ fun MedLenXShell(
                             bottom = MlxD.ContentBottomClearance,
                         ),
                     )
+                    }
                 }
             }
 

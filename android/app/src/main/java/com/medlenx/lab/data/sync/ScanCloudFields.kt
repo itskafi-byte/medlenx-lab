@@ -3,6 +3,7 @@ package com.medlenx.lab.data.sync
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.medlenx.lab.data.local.ScannedMedicineEntity
+import com.medlenx.lab.data.local.PrescriptionEntity
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Date
@@ -21,6 +22,27 @@ internal object ScanCloudFields {
             ?: (doc.get("prescription_date") as? Number)?.toLong()?.let { millis ->
                 runCatching { java.time.Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString() }.getOrNull()
             }
+
+    /** Geo fields are optional and describe capture-time data, never inferred for legacy scans. */
+    fun geoMap(rx: PrescriptionEntity): Map<String, Any> {
+        val values = mutableMapOf<String, Any>()
+        val lat = rx.lat; val lng = rx.lng
+        if (lat != null && lng != null && lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
+            values["lat"] = lat; values["lng"] = lng
+        }
+        if (rx.geoDistrict.isNotBlank()) values["geoDistrict"] = rx.geoDistrict.take(200)
+        if (rx.upazila.isNotBlank()) values["upazila"] = rx.upazila.take(200)
+        if (rx.territoryVerdict in listOf("OFF_TERRITORY", "IN_TERRITORY")) values["territoryVerdict"] = rx.territoryVerdict
+        return values
+    }
+
+    /** If an ACK was lost, reject conflicting geo but tolerate older documents without it. */
+    fun compatibleGeo(doc: DocumentSnapshot, rx: PrescriptionEntity): Boolean = geoMap(rx).all { (key, expected) ->
+        if (!doc.contains(key)) true else {
+            val actual = doc.get(key)
+            if (actual is Number && expected is Number) actual.toDouble() == expected.toDouble() else actual == expected
+        }
+    }
 
     fun medicineMap(med: ScannedMedicineEntity): Map<String, Any?> = mapOf(
         "brand" to med.brandName, "generic" to med.generic, "confidence" to med.confidenceScore,

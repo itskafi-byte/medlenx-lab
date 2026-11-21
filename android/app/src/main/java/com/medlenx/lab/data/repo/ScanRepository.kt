@@ -173,6 +173,8 @@ class ScanRepository(
             ?: throw IllegalStateException("Sign in before saving a prescription")
         check(uid == expectedUid && expectedUid.isNotBlank()) { "The signed-in user changed; capture the prescription again" }
         val stampedCompany = TrustedMembership.cachedCompany(context, uid)
+        // Cached membership provides capture-time attribution only, never upload authorization.
+        val captureMember = TrustedMembership.cachedSnapshot(context, uid)?.takeIf { it.companyId == stampedCompany }
         val savedId = database.withTransaction {
             check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "The signed-in user changed; capture the prescription again" }
             val id = prescriptionDao.insert(
@@ -180,6 +182,10 @@ class ScanRepository(
                     userId = uid,
                     scanId = java.util.UUID.randomUUID().toString(),
                     companyId = stampedCompany,
+                    managerUid = captureMember?.managerUid.orEmpty(),
+                    creatorUid = uid,
+                    creatorName = captureMember?.displayName.orEmpty(),
+                    creatorTerritory = captureMember?.territory.orEmpty(),
                     syncStatus = "PENDING",
                     totalMedicines = result.medicines.size,
                     mrId = mrId,

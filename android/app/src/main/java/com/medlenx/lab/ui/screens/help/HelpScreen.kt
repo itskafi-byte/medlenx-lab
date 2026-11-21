@@ -171,6 +171,7 @@ fun HelpScreen(
     vm: HelpViewModel,
     modifier: Modifier = Modifier,
     onTryScan: () -> Unit = {},
+    showScanShortcut: Boolean = true,
 ) {
     var detected by remember { mutableStateOf("") }
     var correction by remember { mutableStateOf("") }
@@ -206,7 +207,7 @@ fun HelpScreen(
                 }
             }
             Spacer(Modifier.height(MlxD.Space2))
-            MlxButton(
+            if (showScanShortcut) MlxButton(
                 text = "Try a scan",
                 onClick = onTryScan,
                 modifier = Modifier.fillMaxWidth(),

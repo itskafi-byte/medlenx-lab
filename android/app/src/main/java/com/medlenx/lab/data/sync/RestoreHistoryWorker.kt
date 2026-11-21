@@ -55,6 +55,9 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
                         // Check ALL local scans, including pending ones, before using
                         // the restored-ID unique index. Never replace local detail/photos.
                         if (dao.countByScanId(uid, doc.id) != 0) {
+                            dao.updateRestoredGeo(uid, company, doc.id, restored.first.lat, restored.first.lng,
+                                restored.first.geoDistrict.takeIf { it.isNotBlank() }, restored.first.upazila.takeIf { it.isNotBlank() },
+                                restored.first.territoryVerdict.takeIf { it != "UNKNOWN" })
                             // Correct only previously restored rows, and only when
                             // the original capture timestamp is actually available.
                             val captured = (doc.get("captureTimestamp") as? com.google.firebase.Timestamp)?.toDate()?.time
@@ -85,7 +88,8 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
         }
     }
 
-    private fun parse(doc: DocumentSnapshot, uid: String, company: String): Pair<PrescriptionEntity, List<ScannedMedicineEntity>>? {
+    companion object {
+    internal fun parse(doc: DocumentSnapshot, uid: String, company: String, creatorUid: String = uid): Pair<PrescriptionEntity, List<ScannedMedicineEntity>>? {
         val scanId = doc.id
         val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         if (!uuid.matches(scanId) || doc.getString("scanId") != scanId) return null
@@ -115,14 +119,21 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
         }
         val rx = PrescriptionEntity(
             userId = uid, scanId = scanId, restoreScanId = scanId, companyId = company,
+            managerUid = doc.getString("managerUid").orEmpty(), creatorUid = creatorUid, creatorName = doc.getString("creatorName").orEmpty(),
+            creatorTerritory = doc.getString("creatorTerritory").orEmpty(),
+            geoDistrict = doc.getString("geoDistrict").orEmpty(),
+            territoryVerdict = doc.getString("territoryVerdict")?.takeIf { it in listOf("OFF_TERRITORY", "IN_TERRITORY") } ?: "UNKNOWN",
             syncStatus = "UPLOADED", rxNo = scanId.take(8), imagePath = "", imageHash = null,
             prescriptionDate = ScanCloudFields.restoredDate(doc),
             doctorName = doctor, doctorBmdcNo = "", doctorId = null, doctorSpecialty = specialty,
-            chamber = "", district = "", upazila = "", territory = territory, prescriptionSource = "",
-            totalMedicines = medicines.size, mrId = "", duplicateOf = null, offTerritory = false,
-            territoryNote = null, lat = null, lng = null, createdAt = timestamp,
+            chamber = "", district = doc.getString("geoDistrict").orEmpty(), upazila = doc.getString("upazila").orEmpty(), territory = territory, prescriptionSource = "",
+            totalMedicines = medicines.size, mrId = "", duplicateOf = null, offTerritory = doc.getString("territoryVerdict") == "OFF_TERRITORY",
+            territoryNote = null,
+            lat = (doc.get("lat") as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -90.0..90.0 && (doc.get("lng") as? Number)?.toDouble()?.let { v -> v.isFinite() && v in -180.0..180.0 } == true },
+            lng = (doc.get("lng") as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -180.0..180.0 && (doc.get("lat") as? Number)?.toDouble()?.let { v -> v.isFinite() && v in -90.0..90.0 } == true }, createdAt = timestamp,
         )
         return rx to medicines
+    }
     }
 }
 

@@ -66,6 +66,8 @@ import kotlinx.coroutines.delay
 fun ScanScreen(
     vm: ScanViewModel,
     hubVm: HubViewModel,
+    fieldVm: com.medlenx.lab.ui.screens.field.FieldWorkViewModel,
+    onOpenField: () -> Unit,
     onOpenAudit: () -> Unit,
     onOpenHub: () -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -144,6 +146,8 @@ fun ScanScreen(
         ScanPhase.Empty -> ScanHome(
             vm = vm,
             hubVm = hubVm,
+            fieldVm = fieldVm,
+            onOpenField = onOpenField,
             onOpenAudit = onSelectPrescription,
             onOpenHub = onOpenHub,
             onOpenUrl = onOpenUrl,

@@ -74,8 +74,15 @@ fun AuthGate(content: @Composable () -> Unit) {
         if (currentUid != null && currentUid != "legacy_user") {
             runCatching { UploadScheduling.start(context, currentUid) }
             runCatching { HistoryRestoreScheduling.start(context, currentUid) }
+            // The network-constrained worker revalidates membership itself. Install
+            // periodic work even when sign-in starts offline so it can recover later.
+            val scheduler = (context.applicationContext as MedLenXApp).graph.fieldSyncScheduler
+            runCatching { scheduler.schedulePeriodic(context, currentUid) }
             try {
-                TrustedMembership.refresh(context, currentUid)
+                val membership = TrustedMembership.refreshSession(context, currentUid)
+                if (membership != null && auth?.currentUser?.uid == currentUid) {
+                    scheduler.enqueueNow(context, currentUid)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -100,7 +107,10 @@ fun AuthGate(content: @Composable () -> Unit) {
     DisposableEffect(currentUid) {
         val graph = (context.applicationContext as MedLenXApp).graph
         graph.deviceState.bindUser(currentUid, graph.scope)
-        onDispose { graph.deviceState.bindUser(null, graph.scope) }
+        onDispose {
+            if (currentUid != null) graph.fieldSyncScheduler.cancel(context, currentUid)
+            graph.deviceState.bindUser(null, graph.scope)
+        }
     }
     if (currentUid == null) {
         AuthScreen(auth)

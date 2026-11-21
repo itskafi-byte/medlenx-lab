@@ -5,69 +5,17 @@ Jetpack Compose + Material 3.
 
 ## Status
 
-| Step | Scope | State |
-|---|---|---|
-| 1 | Gradle project, design tokens, navigation shell | **done** |
-| 2 | Data layer — MedLenX VL client, models, Room, bundled catalogue, offline queue | **done** |
-| 3 | Scan flow — capture, image viewer, laser scan, GPS strip | **done** |
-| 4 | Verification — doctor form, medicine cards, catalogue matching | **done** |
-| 5 | Analytics — hero, filters, KPIs, charts, live scans | **done** |
-| 6 | Rx Audit Summary, pitch card, exports | pending |
-| 7 | Pharma Intelligence Hub — 5 sub-tabs | pending |
-| 8 | RSM Command — map, tiers, leaderboard, targets, stewardship | pending |
-| 9 | Settings, Help, global search, toasts, empty/error/offline states | pending |
+The checked-in source includes single-image capture and review, analytics, Hub, Settings, and role-split MPO [medical promotion officer] and AM/ASM [area manager or area sales manager] workflows. It is **not verified by an Android build or device test in this environment**. The Firestore rules [server access controls] and indexes [query structures] have not been deployed or emulator-tested here. See the [defense manual](../PROJECT_DEFENSE_AND_README.md) and [Firestore admin guide](../FIRESTORE_ADMIN_AND_SCHEMA_GUIDE.md).
 
-The Scan tab is live end to end: capture → scan → verify doctor → review medicines →
-GPS/territory → saved receipt. Analytics, Hub, Team and Settings still show a
-placeholder naming the step that fills them, so a partially-built APK is obviously
-incomplete rather than silently missing features.
+MPO tabs are Scan, Field / DCR [daily call report], Analytics and Hub. AM/ASM tabs are Team, Manage, Analytics and Hub. A verified AM/ASM is redirected away from Scan, and the rules separately deny AM/ASM scan writes. Settings role selection is not cloud authorization: trusted server membership requires `active: true`, exact `role`, and company assignment. Supervisor screens provide a cached active roster, dashboard, map, field operations, individual MPO views and scoped analytics/export. Team CSV [spreadsheet text] and PDF [printable document] exports use 30 days; the recent-prescription list shows up to 20 across all dates.
 
-**Read `NEXT_STEP_6.md` before continuing** — it records what is stubbed, what is
-deliberately not ported, and the open questions carried out of Step 5.
+Room v19 [local database schema] adds field-work and roster tables through `MIGRATION_18_19` [non-destructive upgrade], leaving earlier migrations and FTS4 [local full-text search] intact. Background field sync uses `FieldSyncWorker` and `FieldSyncScheduler` [network-constrained jobs]. Unassigned-manager calls, pharmacy visits and DCRs are local-only and not automatically rerouted. A pending field record from an old supervisor can still block sign-out even when skipped by the worker; roster changes appear after a successful refresh. Duplicate approval does not propagate to another device; legacy cloud scans with no manager remain owner-only unless explicitly reviewed by an administrator. Do not delete local data as a troubleshooting step.
 
-> The toolchain is pinned to **Gradle 9.7.1 / AGP 9.3.2 / Kotlin 2.3.0**, which runs on
-> the JDK 25 that Android Studio Quail 4 (2026.1.4) bundles. See "Building" below.
+### Capture and review
 
-### Scan flow (Step 3)
+The scanner accepts one full image, which is resized to a maximum 1280-pixel edge and JPEG [compressed image] quality 78 for MedLenX VL. The primary model is `google/gemma-4-31b-it:free`; on failure it waits 2.5 seconds and tries `nvidia/nemotron-3.5-super-vl:free`. Availability and image support remain unverified. There is no line selection or detected orange bounding box; scan highlights are illustrative. The zoomable viewer provides a full-screen option. Doctor, dynamic medicine and location details are reviewable before saving. GPS [satellite positioning] is optional; see Automatic location below.
 
-- Empty state: dashed hero, 80dp gradient tile, **Choose File** (photo picker) and
-  **Open Camera** (CameraX preview and capture)
-- Image viewer: pinch-zoom, drag-pan, rotate ±90°, contrast cycling (1.0 → 1.35 → 1.6
-  → reset), fit, and a live zoom readout. Contrast uses a classic RGB-about-128
-  `ColorMatrix` so faint cursive separates from the paper without clipping.
-- Dual-glow radar scan: 3px laser bar with the cyan gradient and glow, plus the
-  full-panel cyan wash, both on the web's 2.2s `alternate` cycle
-- Shimmer skeletons with the 4dp cyan left edge, resolving as the read returns
-- Illustrative scan highlights; they are not detected medicine bounding boxes
-- GPS strip: Upazila / District / Territory with cascade invalidation, plus the pin
-  button and the off-territory verdict
-- `Geofence` is a direct port of `haversine_km`, `resolve_geo_district` (90 km radius),
-  `_territory_base` and `territory_check` from `app/compliance.py`, including the rule
-  that it never flags on missing data
-
-### Verification (Step 4)
-
-Four phases after the read completes — `VerifyDoctor`, `VerifyMedicines`, `VerifyGps`,
-`Saved` — each ported from the Figma export rather than the web markup.
-
-- **VerifyDoctor** (`VerifyDoctorSection`): 180dp thumbnail with the amber ROI box, six
-  viewer controls and the zoom/pan hint pill; header with the pending-verification pill
-  and close button; four confidence fields (Doctor Name, BMDC Reg No, Qualifications,
-  Hospital/Chamber) that turn amber with a warning glyph below 85%; Specialty; the
-  three-column District → Upazila → Territory cascade, where changing district clears
-  its dependents; and Prescription Source.
-- **VerifyMedicines** (`VerifyMedicinesSection`): the legend line verbatim, then one
-  `MedicineCard` per line. Card skin is driven by the confidence band; brand and dosage
-  are editable; the catalogue-override note appears only when the catalogue resolved a
-  different brand than the scan literally read.
-- **VerifyGps** (`VerifyGpsSection`): three 32dp fields, a GPS button, and one status
-  line — green with coordinates when the pin resolves in territory, red with the
-  geofence reason when it does not. Backed by the same `Geofence` port as Step 3.
-- **ScanSaved** (`ScanSavedSection`): success toast, 56dp emerald tick, headline, the
-  receipt line and two ghost actions.
-
-`CompanyPill` renders all three states: slate "Company not identified", the
-amber→orange gradient for unverified, and `#2563EB` with a 16dp monogram for verified.
+> The source pins Gradle 9.7.1 / AGP 9.3.2 / Kotlin 2.3.0. Compatibility with the user's JDK 25 installation needs a local build; see below.
 
 ## Building — read this if your Android Studio ships JDK 25
 
@@ -80,7 +28,7 @@ from the `gradle/gradle` repo at each tag):
 
 | Gradle | JVM that can *run* Gradle | Quote from the doc |
 |---|---|---|
-| 8.9 (pinned here) | 17-22 | - |
+| 8.9 (previous pin) | 17-22 | - |
 | 9.0.0 | 17-24 | "JVM 25 and later versions are not yet supported." |
 | **9.1.0** | **17-25** | "A JVM version between 17 and 25 is required to execute Gradle." |
 | 9.7.1 (latest stable) | 17-26 | - |
@@ -103,7 +51,7 @@ stable tag on `gradle/gradle` and the version nowinandroid's own wrapper pins.
 | KSP | 2.0.20-1.0.25 | **2.3.4** |
 | Room | 2.6.1 | **2.8.3** |
 | Compose BOM | 2024.09.02 | **2025.09.01** |
-| compileSdk / targetSdk | 34 | **36** |
+| compileSdk / targetSdk | 34 / 34 | **37 / 36** |
 
 Code and DSL changes that came with the bump:
 
@@ -178,9 +126,7 @@ retained even when it cannot be parsed. An owner-only background backfill adds
 missing metadata for previously uploaded scans that still have local details.
 It leaves conflicting or unavailable records untouched. Photos remain local.
 
-Deploy the updated `android/firebase/firestore.rules` **before** installing this
-version; older rules reject new scan fields and backfill writes. Old uploads whose
-local details have already been lost cannot be reconstructed from the cloud.
+Older deployed rules may reject new scan fields and backfill writes. Test and coordinate the rules, indexes and client rollout using the [admin guide](../FIRESTORE_ADMIN_AND_SCHEMA_GUIDE.md); do not deploy untested changes. Old uploads whose local details have already been lost cannot be reconstructed from the cloud.
 
 ## Versions
 
@@ -191,8 +137,7 @@ sample. If Android Studio offers upgrades, take them together or codegen will br
 ## Design tokens
 
 `ui/theme/` holds the palette, type scale, shapes and dimensions ported 1:1 from the
-web app's `tailwind.config` and CSS. See `FIGMA_ANDROID_UI_PROMPT.md` in the repository
-root for the full mapping and the anti-truncation contract.
+web app's design. The standalone Figma prompt file is not part of this release.
 
 ## Firebase sign-in setup
 

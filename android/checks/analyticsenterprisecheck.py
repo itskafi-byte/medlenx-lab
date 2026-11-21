@@ -32,6 +32,7 @@ INSERT INTO scanned_medicines VALUES
  (4,4,'Own'),(5,4,'Other'),(6,5,'Other'),
  (7,6,'Own'),(8,7,'Own'),(9,8,'Own');
 ''')
+db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_of INTEGER')
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
 args = dict(currentUid='alice', since=0, ownLike='%Own%', ownCompany='Own', limit=10, offset=0,

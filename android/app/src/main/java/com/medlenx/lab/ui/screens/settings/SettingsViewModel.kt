@@ -97,14 +97,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private fun changed() { editing = true; editVersion++ }
     fun updateDailyTarget(value: String) { if (value.length <= 4 && value.all { it.isDigit() }) { changed(); dailyTarget = value } }
 
-    val roles = listOf("MPO", "RSO", "RSM", "Territory Manager", "Product Manager")
-    val roleLabels = mapOf(
-        "MPO" to "MPO - Medical Promotion Officer",
-        "RSO" to "RSO - Regional Sales Officer",
-        "RSM" to "RSM - Regional Sales Manager",
-        "Territory Manager" to "Territory Manager",
-        "Product Manager" to "Product Manager",
-    )
+    val membership = app.graph.deviceState.memberSession
+    val fieldDao = app.graph.database.fieldWorkDao()
+    val roles = com.medlenx.lab.data.model.UserRole.entries.map { it.code }
+    val roleLabels = com.medlenx.lab.data.model.UserRole.entries.associate { it.code to it.label }
     val portfolios = listOf("Cardiology", "Gastroenterology", "Neuromedicine", "Diabetes", "Respiratory", "General Medicine")
     private var locations by mutableStateOf(BdLocations())
     val divisions: List<String> get() = locations.divisions.ifEmpty {
@@ -254,9 +250,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             try {
                 app.graph.database.withTransaction {
                     check(FirebaseAuth.getInstance().currentUser?.uid == currentUid && currentUid.isNotBlank())
-                    val count = app.graph.database.prescriptionDao().pendingUploadCount(currentUid)
+                    val count = app.graph.database.prescriptionDao().routablePendingCount(currentUid) +
+                        app.graph.database.fieldWorkDao().pendingFieldCount(currentUid)
                     if (count > 0) {
-                        signOutError = "Sync in progress. Please wait for $count pending scans to upload before signing out."
+                        signOutError = "Sync in progress. Please wait for $count pending scan or field records to upload before signing out."
                     } else {
                         // Auth may have changed while the database query was running.
                         check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
@@ -333,7 +330,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         company = p.company
                         employeeId = p.employeeId
                         fullName = p.fullName
-                        if (p.role in roles) role = p.role
+                        role = com.medlenx.lab.data.model.UserRole.fromCode(p.role).code
                         division = p.division
                         territory = p.territory
                         portfolio = p.portfolio
@@ -418,7 +415,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }.collect { syncTrouble = it }
         }
         viewModelScope.launch {
-            app.graph.database.prescriptionDao().observePendingUploads(currentUid).collect { pendingUploads = it }
+            combine(app.graph.database.prescriptionDao().observeRoutablePendingCount(currentUid),
+                app.graph.database.fieldWorkDao().observePendingFieldCount(currentUid)) { scans, field -> scans + field }
+                .collect { pendingUploads = it }
         }
         viewModelScope.launch {
             app.graph.database.prescriptionDao().observeTrappedCount().collect { trappedCount = it }

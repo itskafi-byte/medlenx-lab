@@ -16,6 +16,7 @@ import android.text.TextPaint
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import com.medlenx.lab.data.local.PrescriptionDao
+import com.medlenx.lab.data.local.ScanExportRow
 import com.medlenx.lab.data.repo.DashboardKpis
 import com.medlenx.lab.data.repo.PyCsv
 import com.medlenx.lab.data.repo.PyMath
@@ -37,6 +38,11 @@ object AnalyticsExportManager {
     suspend fun csv(context: Context, dao: PrescriptionDao, uid: String): File {
         require(uid.isNotBlank())
         val rows = dao.scanExportRows(uid)
+        return csvRows(context, rows)
+    }
+
+    /** Export a previously scoped immutable snapshot using the same CSV and sharing pipeline. */
+    fun csvRows(context: Context, rows: List<ScanExportRow>): File {
         val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val file = reportFile(context, "csv")
         try {
@@ -97,7 +103,7 @@ object AnalyticsExportManager {
             canvas.drawText(TextUtils.ellipsize("Dashboard filters: $filterCaption", TextPaint(paint), 510f, TextUtils.TruncateAt.END).toString(), 40f, 195f, paint)
             val metrics = listOf("Total Captured" to kpis.totalPrescriptions.window.toString(),
                 "Identified Medicines" to kpis.identifiedItems.toString(),
-                "Target Share" to "${PyMath.fixed1(kpis.marketShare.percentage)}%",
+                "Target Share" to if (kpis.marketShare.ownCompany.isBlank() || kpis.marketShare.total == 0) "N/A" else "${PyMath.fixed1(kpis.marketShare.percentage)}%",
                 "Active Doctors" to kpis.doctorCoverage.active.toString())
             metrics.forEachIndexed { index, (label, value) ->
                 val x = 40f + (index % 2) * 260f; val y = 230f + (index / 2) * 125f

@@ -8,6 +8,11 @@ import com.medlenx.lab.data.local.ProfileDao
 import com.medlenx.lab.data.local.PrescriptionDao
 import com.medlenx.lab.data.local.QueueDao
 import kotlinx.coroutines.CoroutineScope
+import com.medlenx.lab.data.model.TrustedMemberSession
+import com.medlenx.lab.data.sync.TrustedMembership
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -34,6 +39,9 @@ class DeviceStateRepository(
     var companyName by mutableStateOf<String?>(null)
         private set
 
+    private val _memberSession = MutableStateFlow<TrustedMemberSession?>(null)
+    val memberSession: StateFlow<TrustedMemberSession?> = _memberSession.asStateFlow()
+    private var memberJob: Job? = null
     private var queueJob: Job? = null
     private var profileJob: Job? = null
     private var pendingJob: Job? = null
@@ -45,6 +53,9 @@ class DeviceStateRepository(
     /** Reset account-specific badges immediately when the authenticated account changes. */
     fun bindUser(uid: String?, scope: CoroutineScope) {
         boundUid = uid
+        memberJob?.cancel()
+        _memberSession.value = null
+        if (uid == null) TrustedMembership.clearSession()
         queueJob?.cancel()
         profileJob?.cancel()
         pendingJob?.cancel()
@@ -52,6 +63,9 @@ class DeviceStateRepository(
         pendingStatus = null
         companyName = null
         if (!uid.isNullOrBlank()) {
+            memberJob = scope.launch { TrustedMembership.session.collect { snapshot ->
+                if (boundUid == uid) _memberSession.value = snapshot?.takeIf { it.uid == uid }
+            } }
             queueJob = scope.launch { queueDao.observeCount(uid).collect { if (boundUid == uid) queuedScans = it } }
             pendingJob = scope.launch { prescriptionDao.observePendingUploads(uid).collect { if (boundUid == uid) pendingStatus = uid to it } }
             profileJob = scope.launch { profileDao.observe(uid).collect { if (boundUid == uid) setCompany(it?.company) } }
