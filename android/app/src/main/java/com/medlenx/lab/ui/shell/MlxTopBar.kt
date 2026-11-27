@@ -62,6 +62,7 @@ fun MlxTopBar(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth().hazeEffect(state = hazeState, style = AppBarHaze)) {
         val compact = maxWidth < 360.dp || LocalDensity.current.fontScale > 1.15f
+        val compactBrand = maxWidth < 440.dp
         if (compact) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +80,7 @@ fun MlxTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                BrandHeader(Modifier.weight(1f), compact = maxWidth < 440.dp)
+                BrandHeader(Modifier.weight(1f), compact = compactBrand)
                 RolePill(roleLabel)
                 HeaderActions(state, avatarUri, avatarId, onSearchClick, onSettingsClick)
             }
