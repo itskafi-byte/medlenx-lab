@@ -13,7 +13,7 @@ hub = read('ui/screens/hub/HubScreen.kt')
 assert 'tabs.chunked(3)' in hub and 'HubTab.Dgda ->' in hub and 'vm.genericCount.collectAsState' in hub
 assert 'BROWSE_FILTERS.chunked(2)' in hub and 'Informational only — not legal advice' in hub
 assert 'Ranked by brand count in the bundled MedEx catalogue (offline index).' in hub
-assert 'Pharmaceutical Field Intelligence' in read('ui/auth/AuthGate.kt')
+assert 'PHARMA FIELD INTELLIGENCE' in read('ui/auth/AuthGate.kt')
 settings = read('ui/screens/settings/SettingsScreen.kt')
 assert 'Admin-Verified Workspace' in settings and 'verified.role.label' in settings and 'team.count() == 1' in settings
 field = read('ui/screens/field/FieldWorkScreen.kt')

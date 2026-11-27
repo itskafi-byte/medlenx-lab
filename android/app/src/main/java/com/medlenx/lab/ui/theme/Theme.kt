@@ -63,9 +63,9 @@ fun MedLenXTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            // Status bar sits on the dark brand colour; nav bar is light.
+            // The light app surfaces extend behind both system bars; use dark icons.
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = false
+                isAppearanceLightStatusBars = true
                 isAppearanceLightNavigationBars = true
             }
         }
