@@ -18,8 +18,10 @@ ops = read('screens/asm/AsmOperationsScreen.kt')
 for word in ('BrandQuotaEditor', 'JSONObject(raw', 'next.remove(key)', 'quotaDraft', 'Save Target Allocation'): assert word in ops
 assert 'Brand quotas JSON' not in ops
 analytics = read('screens/asm/AsmAnalyticsScreen.kt')
-for word in ('LazyRow(', 'PaddingValues(horizontal = 16.dp)', 'Modifier.widthIn(max = 220.dp)', 'No prescription data in the last 30 days.', 'No Share of Voice data in the last 30 days.', '.height(120.dp)'): assert word in analytics
+for word in ('LazyRow(', 'PaddingValues(horizontal = 0.dp)', 'Modifier.widthIn(max = 220.dp)', 'No prescription data in the last 30 days.', 'No Share of Voice data in the last 30 days.', '.height(120.dp)'): assert word in analytics
 assert 'scaleBar = {}' in read('screens/team/MapboxHeatmap.kt')
-for p in ('screens/scan/ScanHome.kt', 'screens/field/FieldWorkScreen.kt', 'screens/asm/AsmDashboardScreen.kt', 'screens/asm/MpoDetailScreen.kt', 'screens/asm/AsmOperationsScreen.kt', 'screens/analytics/AnalyticsScreen.kt'):
+for p in ('screens/scan/ScanHome.kt', 'screens/field/FieldWorkScreen.kt', 'screens/asm/AsmDashboardScreen.kt', 'screens/analytics/AnalyticsScreen.kt'):
     assert 'padding(bottom = 28.dp)' in read(p), p
+assert 'bottom = 32.dp' in read('screens/asm/MpoDetailScreen.kt')
+assert 'padding(bottom = 36.dp)' in ops
 print('compactuicheck: contrast, compact layout and quota UI wiring PASS (static only)')

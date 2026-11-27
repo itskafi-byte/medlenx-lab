@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import com.medlenx.lab.ui.components.EnterpriseCard
 import com.medlenx.lab.ui.components.PrimaryAction
+import com.medlenx.lab.ui.components.EnterpriseSegments
 import org.json.JSONObject
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -81,19 +82,10 @@ fun AsmOperationsScreen(vm: AsmDashboardViewModel, ops: AsmOpsViewModel, initial
     var tab by remember(initialTab, initialMpo) { mutableStateOf(initialTab.coerceIn(0, 3)) }
     var mpo by remember(initialMpo) { mutableStateOf(initialMpo) }
     if (mpo !in team.map { it.uid } && team.isNotEmpty() && mpo.isBlank()) mpo = team.first().uid
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 36.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Team Operations", style = MaterialTheme.typography.headlineSmall)
         ops.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().selectableGroup().background(Color(0xFFE2E8F0), RoundedCornerShape(12.dp)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            listOf("Targets", "Co-travel", "Issues", "Meetings").forEachIndexed { i, label ->
-                Box(Modifier.weight(1f).background(if (tab == i) Color.White else Color.Transparent, RoundedCornerShape(9.dp))
-                    .selectable(selected = tab == i, role = Role.Tab, onClick = { tab = i }).heightIn(min = 48.dp).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                    Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-        }
+        EnterpriseSegments(listOf("Targets", "Co-travel", "Issues", "Meetings"), tab) { tab = it }
         when (tab) {
             0 -> TargetEditor(team, choices, mpo, { mpo = it }, targets, ops)
             1 -> {
@@ -138,7 +130,10 @@ private fun TargetEditor(team: List<TeamMemberCacheEntity>, choices: List<Pair<S
             }
         }
     }
-    Text("Combined current-month zone target: ${current.sumOf { it.monthlyRxTarget }}")
+    EnterpriseCard(Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Combined Current-Month Zone Target", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Text(current.sumOf { it.monthlyRxTarget }.toString(), fontWeight = FontWeight.Bold)
+    } }
     team.forEach { person ->
         val target = current.firstOrNull { it.mpoUid == person.uid }
         EnterpriseCard(Modifier.fillMaxWidth()) {
@@ -157,13 +152,13 @@ private fun TargetEditor(team: List<TeamMemberCacheEntity>, choices: List<Pair<S
     }
     if (team.isEmpty()) Text("No assigned MPOs available.")
     EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Choose("Select MPO to allocate", choices, mpo) { selected ->
+        Choose("Select MPO to Allocate", choices, mpo) { selected ->
             onMpo(selected)
             val target = targets.firstOrNull { it.mpoUid == selected && it.month == month }
             daily = target?.dailyRxTarget?.toString().orEmpty(); monthly = target?.monthlyRxTarget?.toString().orEmpty()
             brands = target?.brandTargetsJson ?: "{}"
         }
-        Input(month, { month = it }, "Month (YYYY-MM)"); Input(daily, { daily = it }, "Daily Rx target"); Input(monthly, { monthly = it }, "Monthly Rx target")
+        Input(month, { month = it }, "Month (YYYY-MM)"); Input(daily, { daily = it }, "Daily Rx Target"); Input(monthly, { monthly = it }, "Monthly Rx Target")
         BrandQuotaEditor(brands, "$mpo|$month", onChange = { brands = it }, onDraftChange = { quotaDraft = it })
         PrimaryAction(onClick = { ops.target(mpo, month, daily, monthly, brands) }, modifier = Modifier.fillMaxWidth(), enabled = !ops.busy && mpo.isNotBlank() && !quotaDraft) { Text("Save Target Allocation") }
     } }
@@ -188,9 +183,9 @@ private fun BrandQuotaEditor(raw: String, scopeKey: String, onChange: (String) -
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
     }
     val number = quota.toDoubleOrNull()
-    androidx.compose.material3.FilledTonalButton(onClick = {
+    androidx.compose.material3.FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = {
         val next = JSONObject(raw.ifBlank { "{}" }); next.put(name.trim(), number); onChange(next.toString()); name = ""; quota = ""; onDraftChange(false)
-    }, enabled = name.isNotBlank() && !parsed.has(name.trim()) && number != null && number.isFinite() && number >= 0) { Text("+ Add") }
+    }, enabled = name.isNotBlank() && !parsed.has(name.trim()) && number != null && number.isFinite() && number >= 0) { Text("Add Brand Quota") }
     if (name.isNotBlank() || quota.isNotBlank()) Text("Add the quota or clear both fields before saving.", style = MaterialTheme.typography.bodySmall)
     if (name.isNotBlank() && parsed.has(name.trim())) Text("Remove the existing quota before replacing it.", style = MaterialTheme.typography.bodySmall)
     val keys = parsed.keys().asSequence().toList().sorted()

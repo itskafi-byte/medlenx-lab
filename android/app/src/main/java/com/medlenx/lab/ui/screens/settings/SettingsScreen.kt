@@ -24,6 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Color
+import com.medlenx.lab.ui.components.EnterpriseCard
+import com.medlenx.lab.ui.components.EnterpriseStatusPill
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
@@ -223,22 +230,41 @@ fun SettingsScreen(
             Spacer(Modifier.height(MlxD.Space3))
             SettingsDropdown("Assigned Product Portfolio", vm.portfolio, vm.portfolios, vm::updatePortfolio)
             Spacer(Modifier.height(MlxD.Space3))
-            SettingsDropdown(
-                label = "Role", value = vm.role, options = vm.roles,
-                onSelected = vm::updateRole, display = { vm.roleLabels[it] ?: it },
-            )
-
-            Text(if (member?.active == true) "Server Verified: ${member!!.role.shortLabel}" else "Awaiting server verification",
-                color = Mlx.Brand600, style = MlxType.BodySmall)
-            Text("Cloud access and supervisor assignment are controlled by your company admin. Changing the local role does not grant access or supervisor mode.",
-                color = Mlx.Text500, style = MlxType.BodySmall)
-            if (isAsm) {
-                Text("Zone: ${member?.zone.orEmpty().ifBlank { "Not assigned" }} · District: ${member?.district.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
-                Text("Assigned team: ${team.count()} MPOs", style = MlxType.BodySmall)
+            if (member?.active == true) {
+                val verified = member!!
+                EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().background(Color(0xFFECFDF5), RoundedCornerShape(10.dp)).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.Verified, contentDescription = null, tint = Color(0xFF15803D), modifier = Modifier.size(18.dp))
+                        Text("Admin-Verified Workspace", modifier = Modifier.weight(1f), style = MlxType.CardTitle)
+                        EnterpriseStatusPill("Active", Color(0xFFDCFCE7), Color(0xFF166534))
+                    }
+                    Text("Workspace Access & Verification", style = MlxType.CardTitle)
+                    Text(verified.role.label, style = MlxType.BodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WorkspaceValue("Verified Role", verified.role.shortLabel, Modifier.weight(1f))
+                        WorkspaceValue("Company", verified.companyId, Modifier.weight(1f))
+                    }
+                    if (isAsm) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorkspaceValue("Zone", verified.zone.ifBlank { "Not assigned" }, Modifier.weight(1f))
+                            WorkspaceValue("District", verified.district.ifBlank { "Not assigned" }, Modifier.weight(1f))
+                        }
+                        Text("Assigned Team: ${team.count()} ${if (team.count() == 1) "MPO" else "MPOs"}", style = MlxType.BodySmall)
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorkspaceValue("Assigned Supervisor", verified.managerName ?: verified.managerUid ?: "Not assigned", Modifier.weight(1f))
+                            WorkspaceValue("Territory", verified.territory.ifBlank { "Not assigned" }, Modifier.weight(1f))
+                        }
+                    }
+                    Text("Role and supervisor assignment are managed by your company admin.", style = MlxType.Meta, color = Mlx.Text500)
+                } }
             } else {
-                Text("Territory: ${member?.territory.orEmpty().ifBlank { vm.territory.ifBlank { "Not assigned" } }} · District: ${member?.district.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
-                Text("Upazila: ${member?.upazila.orEmpty().ifBlank { "Not assigned" }}", style = MlxType.BodySmall)
-                Text("Assigned supervisor: ${member?.managerName ?: member?.managerUid ?: "Not assigned"}", style = MlxType.BodySmall)
+                SettingsDropdown(label = "Role", value = vm.role, options = vm.roles,
+                    onSelected = vm::updateRole, display = { vm.roleLabels[it] ?: it })
+                Text("Awaiting server verification. Local role does not grant cloud access.", color = Mlx.Text500, style = MlxType.BodySmall)
+            }
+            if (!isAsm) {
                 FieldLabel("Daily Scan Target")
                 MlxTextField(value = vm.dailyTarget, onValueChange = vm::updateDailyTarget,
                     keyboardType = KeyboardType.Number, modifier = Modifier.fillMaxWidth())
@@ -369,11 +395,10 @@ fun SettingsScreen(
 
         MlxCard {
             Row(verticalAlignment = Alignment.Top) {
-                Text("📶", style = MlxType.Body)
+                SettingsIconBadge(Icons.Filled.CloudSync)
                 Spacer(Modifier.width(MlxD.Space2))
                 Text(
-                    text = "Offline-first: scans cache on-device when the rural network drops, " +
-                        "then sync on reconnect.",
+                    text = if (isAsm) "Offline-first: team records and supervisory actions cache on-device and sync automatically when reconnected." else "Offline-first: scans cache on-device when the rural network drops, then sync on reconnect.",
                     style = MlxType.BodySmall,
                     color = Mlx.Text600,
                 )
@@ -397,12 +422,12 @@ fun SettingsScreen(
             modifier = Modifier.clickable { onOpenHelp() },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("📖", style = MlxType.Body)
+                SettingsIconBadge(Icons.Filled.MenuBook)
                 Spacer(Modifier.width(MlxD.Space3))
                 Column(Modifier.weight(1f)) {
                     Text("Help & Guide", style = MlxType.CardTitle, color = Mlx.Text900)
                     Text(
-                        "Scan guide, error escalation, BMDC reference",
+                        if (isAsm) "Team supervision guide, error escalation, BMDC reference" else "Scan guide, error escalation, BMDC reference",
                         style = MlxType.BodySmall,
                         color = Mlx.Text500,
                     )
@@ -414,6 +439,18 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WorkspaceValue(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) { Text(label, style = MlxType.Meta, color = Mlx.Text500); Text(value, style = MlxType.BodySmall, maxLines = 2) }
+}
+
+@Composable
+private fun SettingsIconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Box(Modifier.size(36.dp).background(Color(0xFFEFF6FF), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = Mlx.Brand600, modifier = Modifier.size(20.dp))
     }
 }
 

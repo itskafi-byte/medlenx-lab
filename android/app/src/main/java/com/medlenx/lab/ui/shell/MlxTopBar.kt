@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -66,8 +68,10 @@ fun MlxTopBar(
         if (compact) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BrandHeader(Modifier.weight(1f), compact = false)
+                    BrandHeader(compact = false)
+                    Spacer(Modifier.width(8.dp))
                     RolePill(roleLabel)
+                    Spacer(Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -80,8 +84,10 @@ fun MlxTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                BrandHeader(Modifier.weight(1f), compact = compactBrand)
+                BrandHeader(compact = compactBrand)
+                Spacer(Modifier.width(6.dp))
                 RolePill(roleLabel)
+                Spacer(Modifier.weight(1f))
                 HeaderActions(state, avatarUri, avatarId, onSearchClick, onSettingsClick)
             }
         }

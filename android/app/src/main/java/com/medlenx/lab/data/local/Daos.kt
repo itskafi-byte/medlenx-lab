@@ -40,6 +40,9 @@ interface DoctorDao {
 
 @Dao
 interface MedexDao {
+    @Query("SELECT COUNT(DISTINCT generic) FROM medex_products")
+    fun observeGenericCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM medex_products")
     suspend fun count(): Int
 

@@ -1,6 +1,17 @@
 package com.medlenx.lab.ui.screens.field
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.LocalPharmacy
+import com.medlenx.lab.ui.components.EnterpriseSegments
+import com.medlenx.lab.ui.components.EnterpriseProgress
+import com.medlenx.lab.ui.components.EnterpriseStatusPill
+import com.medlenx.lab.ui.components.EnterpriseEmpty
+import com.medlenx.lab.ui.components.MetricTile
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,22 +64,26 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
     var pharmacySheet by remember { mutableStateOf(false) }
     val time = remember { DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Daily field workflow", style = MaterialTheme.typography.headlineSmall)
+        Text("Daily Field Workflow", style = MaterialTheme.typography.headlineSmall)
         if (member == null) Text("Waiting for a verified MPO membership. Field records cannot be saved yet.")
         vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        ScrollableTabRow(selectedTabIndex = tab) {
-            listOf("Doctor calls", "Pharmacy visits", "End-of-day DCR").forEachIndexed { i, title ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
-            }
-        }
+        EnterpriseSegments(listOf("Doctor Calls", "Pharmacies", "Daily DCR"), tab) { tab = it }
         when (tab) {
             0 -> {
-                Text("Today's calls: $morning morning + $evening evening · goal 10–15")
-                androidx.compose.foundation.layout.Row {
-                    androidx.compose.material3.FilterChip(selected = chamber == "MORNING", onClick = { chamber = "MORNING" }, label = { Text("Morning Chamber") })
-                    androidx.compose.material3.FilterChip(selected = chamber == "EVENING", onClick = { chamber = "EVENING" }, label = { Text("Evening Chamber") })
-                }
-                PrimaryAction(onClick = { callSheet = true }, enabled = member != null) { Text("Log Doctor Call") }
+                EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Today's Doctor Calls", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        EnterpriseStatusPill("${todayCalls.size} / 15 Goal", Color(0xFFDBEAFE), Color(0xFF1E40AF))
+                    }
+                    EnterpriseProgress(todayCalls.size / 15f)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricTile("Morning Chamber", morning.toString(), Modifier.weight(1f))
+                        MetricTile("Evening Chamber", evening.toString(), Modifier.weight(1f))
+                    }
+                    EnterpriseSegments(listOf("Morning Chamber", "Evening Chamber"), if (chamber == "MORNING") 0 else 1) { chamber = if (it == 0) "MORNING" else "EVENING" }
+                    PrimaryAction(onClick = { callSheet = true }, modifier = Modifier.fillMaxWidth(), enabled = member != null) { Text("+ Log Doctor Call") }
+                } }
+                if (todayCalls.none { it.session == chamber }) EnterpriseEmpty("No ${if (chamber == "MORNING") "Morning" else "Evening"} Chamber Calls Logged", "Tap Log Doctor Call to record visits, brands and samples.", Icons.Filled.Person)
                 todayCalls.filter { it.session == chamber }.forEach { call ->
                     EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                         Text("${call.doctorName} · ${call.specialty}")
@@ -77,9 +92,19 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
                 }
             }
             1 -> {
-                Text("Today's visits: ${todayPharmacies.count()} · goal 15–20")
-                Text("Orders: BDT ${String.format(java.util.Locale.US, "%.2f", todayPharmacies.sumOf { it.orderAmountBdt })} · Stock-outs: ${todayPharmacies.count { it.stockStatus == "OUT_OF_STOCK" }}")
-                PrimaryAction(onClick = { pharmacySheet = true }, enabled = member != null) { Text("Log Pharmacy Visit") }
+                EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Afternoon Pharmacy Visits", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        EnterpriseStatusPill("${todayPharmacies.size} / 15 Goal", Color(0xFFDBEAFE), Color(0xFF1E40AF))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricTile("Visits Today", todayPharmacies.size.toString(), Modifier.weight(1f))
+                        MetricTile("Orders Booked (BDT)", String.format(java.util.Locale.US, "%.2f", todayPharmacies.sumOf { it.orderAmountBdt }), Modifier.weight(1f))
+                    }
+                    Text("Stock-Outs: ${todayPharmacies.count { it.stockStatus == "OUT_OF_STOCK" }}", style = MaterialTheme.typography.bodySmall)
+                    PrimaryAction(onClick = { pharmacySheet = true }, modifier = Modifier.fillMaxWidth(), enabled = member != null) { Text("+ Log Pharmacy Visit") }
+                } }
+                if (todayPharmacies.isEmpty()) EnterpriseEmpty("No Pharmacy Visits Yet", "Tap Log Pharmacy Visit to record today's visits.", Icons.Filled.LocalPharmacy)
                 todayPharmacies.forEach { visit -> EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                     Text("${visit.pharmacyName} · ${visit.stockStatus.replace('_', ' ')}")
                     Text("BDT ${String.format(java.util.Locale.US, "%.2f", visit.orderAmountBdt)} · ${visit.syncStatus}")

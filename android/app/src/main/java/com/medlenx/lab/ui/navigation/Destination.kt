@@ -55,16 +55,16 @@ sealed class Destination(val route: String, val label: String, val icon: ImageVe
 
 /** Sub-tabs of the Pharma Intelligence Hub (`data-hub-tab` in the web app). */
 enum class HubTab(val label: String) {
-    Index("💊 25K+ Drug Index"),
-    Trips("🌐 TRIPS Waiver Tracker"),
-    News("📰 Industry News"),
-    Jobs("💼 Health & Pharma Jobs"),
-    HealthDays("🗓️ Health Days"),
+    Index("Drug Index"),
+    Trips("TRIPS Tracker"),
+    News("Industry News"),
+    Jobs("Pharma Jobs"),
+    HealthDays("Health Days"),
 
     /**
      * Android-only. The web hub has no DGDA tab: `/api/dgda/monitor` exists in
      * the Python backend but no UI calls it, so this panel was built from the
      * bundled dataset rather than ported from a screen.
      */
-    Dgda("🛡️ DGDA Monitor"),
+    Dgda("DGDA Monitor"),
 }

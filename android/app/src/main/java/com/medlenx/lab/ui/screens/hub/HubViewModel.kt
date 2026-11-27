@@ -41,6 +41,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as MedLenXApp
     private val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+    val genericCount = app.graph.database.medexDao().observeGenericCount()
     private val catalogue = app.graph.catalogue
     private val scanRepository = app.graph.scanRepository
     private val regulatory = app.graph.regulatoryRepository

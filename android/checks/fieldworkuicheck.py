@@ -17,5 +17,6 @@ for value in ('UUID.randomUUID()', 'nextImportedCallTargetId()', 'syncStatus = i
     assert value in field, value
 for value in ('MORNING', 'EVENING', 'Log Doctor Call', 'Log Pharmacy Visit', 'DcrSubmissionCard'):
     assert value in screen, value
-assert 'Server Verified:' in settings and 'does not grant access or supervisor mode' in settings
+assert 'Admin-Verified Workspace' in settings and 'Local role does not grant cloud access' in settings
+assert 'if (member?.active == true)' in settings and 'Role and supervisor assignment are managed by your company admin' in settings
 print('fieldworkuicheck: structural UI and save guards PASS (no compilation or runtime validation)')

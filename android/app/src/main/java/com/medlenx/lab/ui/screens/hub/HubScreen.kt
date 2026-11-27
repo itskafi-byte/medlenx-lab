@@ -2,6 +2,16 @@ package com.medlenx.lab.ui.screens.hub
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.outlined.WorkOutline
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.border
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -159,9 +170,33 @@ fun HubScreen(
                 modifier = Modifier.padding(top = MlxD.Space1),
             )
         }
-        ScrollableTabRow(selectedTabIndex = tabIndex, edgePadding = 0.dp, modifier = Modifier.fillMaxWidth()) {
-            tabs.forEachIndexed { index, tab ->
-                Tab(selected = tabIndex == index, onClick = { tabIndex = index }, text = { Text(tab.label) })
+        // Six existing modules: keep DGDA Monitor accessible alongside the five core modules.
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            tabs.chunked(3).forEachIndexed { rowIndex, row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEachIndexed { columnIndex, tab ->
+                        val index = rowIndex * 3 + columnIndex
+                        val selected = tabIndex == index
+                        val icon = when (tab) {
+                            HubTab.Index -> Icons.Filled.Medication
+                            HubTab.Trips -> Icons.Filled.Public
+                            HubTab.News -> Icons.Filled.Newspaper
+                            HubTab.Jobs -> Icons.Outlined.WorkOutline
+                            HubTab.HealthDays -> Icons.Filled.EventAvailable
+                            HubTab.Dgda -> Icons.Filled.GppGood
+                        }
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) Mlx.Brand600 else Color.White)
+                            .border(1.dp, if (selected) Mlx.Brand600 else Mlx.Brand200, RoundedCornerShape(12.dp))
+                            .selectable(selected = selected, role = Role.Tab, onClick = { tabIndex = index })
+                            .heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Icon(icon, contentDescription = null, tint = if (selected) Color.White else Mlx.Brand600, modifier = Modifier.size(19.dp))
+                            Text(tab.label, color = if (selected) Color.White else Mlx.Text900, style = MlxType.Meta,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
         Crossfade(targetState = tabs[tabIndex], modifier = Modifier.weight(1f).fillMaxWidth(), label = "Hub section") { tab ->
@@ -171,7 +206,7 @@ fun HubScreen(
                 else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     when (tab) {
                         HubTab.Index -> DrugIndexTab(vm)
-                        HubTab.Trips -> TripsTab(vm)
+                        HubTab.Trips -> TripsTab(vm, onOpenJob)
                         HubTab.HealthDays -> HealthDaysTab(vm)
                         HubTab.Dgda -> DgdaTab(vm)
                         else -> Unit
@@ -739,7 +774,7 @@ private fun NewsRow(item: NewsItem, onOpenUrl: (String) -> Unit) {
 // ═══════════════════════════════════════ TRIPS ═════════════════════════════
 
 @Composable
-private fun TripsTab(vm: HubViewModel) {
+private fun TripsTab(vm: HubViewModel, onOpenUrl: (String) -> Unit) {
     val p = vm.portfolio()
 
     Column(verticalArrangement = Arrangement.spacedBy(MlxD.CardGap)) {
@@ -759,12 +794,14 @@ private fun TripsTab(vm: HubViewModel) {
                     tone = PillTone.Amber,
                 )
             }
-            Text(
-                text = "The WTO pharmaceutical transition for LDC members runs until 1 January 2033 or LDC graduation, whichever is earlier. Bangladesh's graduation is scheduled for 24 November 2029 (UN decision reported by Xinhua, 30 October 2026). Export rules depend on destination-country law and licences. Verify current WTO and national decisions; this is not legal advice. Sources: wto.org/english/tratop_e/trips_e/pharmpatenoftxt_e.htm and english.news.cn/20261030/8e86931a3256488395a4d3bdb99b0066/c.html",
-                style = MlxType.Meta,
-                color = Mlx.Text500,
-                modifier = Modifier.padding(top = MlxD.Space2, bottom = MlxD.Space3),
-            )
+            Text("The WTO pharmaceutical transition for LDC members lasts until 1 January 2033 or graduation, whichever is earlier. Bangladesh's graduation is scheduled for 24 November 2029. Export rules depend on destination law and licences; verify current decisions.",
+                style = MlxType.Meta, color = Mlx.Text500, modifier = Modifier.padding(top = MlxD.Space2, bottom = MlxD.Space2))
+            Text("Sources", style = MlxType.FieldLabel)
+            FlowRowCompat(horizontalSpacing = MlxD.Space2, verticalSpacing = MlxD.Space2) {
+                MlxFilterChip(label = "WTO TRIPS", selected = false, onClick = { onOpenUrl("https://www.wto.org/english/tratop_e/trips_e/pharmpatenoftxt_e.htm") })
+                MlxFilterChip(label = "UN / Xinhua (Oct 2026)", selected = false, onClick = { onOpenUrl("https://english.news.cn/20261030/8e86931a3256488395a4d3bdb99b0066/c.html") })
+            }
+            Text("Informational only — not legal advice", style = MlxType.Meta, modifier = Modifier.padding(bottom = MlxD.Space3))
             Row(horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
                 MiniKpiTile("Molecules on watch", p.totals.watched.toString(), Modifier.weight(1f))
                 MiniKpiTile(
@@ -903,6 +940,7 @@ private val BROWSE_FILTERS = listOf(
 private fun DrugIndexTab(vm: HubViewModel) {
     val rows = vm.indexRows()
     val browse = vm.browse()
+    val genericCount by vm.genericCount.collectAsState(initial = null)
 
     // Distinct counts over 25k rows; recomputed only when the catalogue arrives.
     val dosageForms = remember(vm.products) {
@@ -935,20 +973,15 @@ private fun DrugIndexTab(vm: HubViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(MlxD.Space2),
             ) {
                 MiniKpiTile("Companies", companies.toString(), Modifier.weight(1f), background = Color(0xFFE5F8F0), borderColor = Color.Transparent)
-                MiniKpiTile("DGDA registered", "Unavailable", Modifier.weight(1f), background = Color(0xFFFFF4DE), borderColor = Color.Transparent)
+                MiniKpiTile("Generics", genericCount?.toString() ?: "—", Modifier.weight(1f), background = Color(0xFFFFF4DE), borderColor = Color.Transparent)
             }
 
-            FlowRowCompat(
-                modifier = Modifier.padding(top = MlxD.Space3),
-                horizontalSpacing = MlxD.Space2,
-                verticalSpacing = MlxD.Space2,
-            ) {
-                BROWSE_FILTERS.forEach { (key, label) ->
-                    MlxFilterChip(
-                        label = label,
-                        selected = vm.browseCategory == key,
-                        onClick = { vm.updateBrowseCategory(key) },
-                    )
+            Column(Modifier.fillMaxWidth().padding(top = MlxD.Space3), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BROWSE_FILTERS.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (key, label) -> MlxFilterChip(label = label, selected = vm.browseCategory == key,
+                            onClick = { vm.updateBrowseCategory(key) }, modifier = Modifier.weight(1f)) }
+                    }
                 }
             }
 
@@ -958,7 +991,7 @@ private fun DrugIndexTab(vm: HubViewModel) {
                         "slice — ${browse.total} matches from the bundled catalogue, " +
                         "top ${rows.size} shown. Registration is not independently verified."
                 } else {
-                    "${rows.size} result(s) for \"${vm.indexQuery.trim()}\"."
+                    "${rows.size} result(s) for \"${vm.indexQuery.trim()}\". Registration is not independently verified."
                 },
                 style = MlxType.Meta,
                 color = Mlx.Text500,
@@ -1012,9 +1045,7 @@ private fun TopCompaniesHero(vm: HubViewModel) {
             color = Color.White,
         )
         Text(
-            text = "Ranked by brand count in the bundled MedEx catalogue. The web " +
-                "app live-fetches this from medex.com.bd; the offline build ranks " +
-                "the bundled rows instead.",
+            text = "Ranked by brand count in the bundled MedEx catalogue (offline index).",
             style = MlxType.Meta,
             color = Mlx.Brand200,
             modifier = Modifier.padding(top = MlxD.Space1, bottom = MlxD.Space3),

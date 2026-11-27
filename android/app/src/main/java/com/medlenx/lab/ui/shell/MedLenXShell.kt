@@ -506,7 +506,8 @@ fun MedLenXShell(
                 composable("mpo-detail/{mpoUid}") { entry ->
                     if (isAsm) MpoDetailScreen(asmVm, detailVm, entry.arguments?.getString("mpoUid").orEmpty(),
                         onTargets = { opsMpo = it; opsTab = 0; navController.navigate(Destination.AsmOps.route) },
-                        onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) })
+                        onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) },
+                        onBack = { navController.popBackStack() })
                 }
                 composable(Destination.RxAudit.route) {
                     if (!isAsm) {

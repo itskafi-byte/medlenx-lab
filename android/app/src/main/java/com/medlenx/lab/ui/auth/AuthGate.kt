@@ -2,6 +2,24 @@ package com.medlenx.lab.ui.auth
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import com.medlenx.lab.ui.shell.BrandTile
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
@@ -162,27 +180,48 @@ private fun AuthScreen(auth: FirebaseAuth?) {
     var password by remember { mutableStateOf("") }
     var create by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var passwordVisible by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     Box(
-        modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Mlx.Brand900, Mlx.Brand700, Mlx.Brand900)))
-            .statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(20.dp),
-        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxSize().background(Color(0xFFF4F7FB)).statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.Center,
     ) {
-        ElevatedCard(modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                BrandLockup(tileSize = 56.dp)
-                Text(if (create) "Create your account" else "Welcome back", style = MaterialTheme.typography.headlineMedium)
-                Text("Your prescription intelligence workspace", style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BrandTile(size = 48.dp)
+                Column {
+                    Text("MedLenX Lab", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Pharmaceutical Field Intelligence", style = MaterialTheme.typography.bodySmall, color = Mlx.Text500)
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (create) "Create your account" else "Welcome back", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Your pharmaceutical field intelligence workspace", style = MaterialTheme.typography.bodyMedium, color = Mlx.Text500)
                 if (auth == null) {
                     Text("Firebase is not configured. Add your Firebase project settings to android/local.properties and rebuild.")
                 } else {
-                    OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
+                        leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        trailingIcon = { IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password")
+                        } }, visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    TextButton(onClick = {
+                        if (email.isBlank()) message = "Enter your email first."
+                        else {
+                            busy = true
+                            auth.sendPasswordResetEmail(email.trim()).addOnCompleteListener {
+                                busy = false
+                                message = if (it.isSuccessful) "If the address is registered, a reset email will be sent."
+                                    else "Could not send a reset email. Check the address and try again."
+                            }
+                        }
+                    }, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text("Forgot password?") }
                     if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
                     Button(onClick = {
                         if (email.isBlank() || password.isBlank()) {
@@ -197,26 +236,21 @@ private fun AuthScreen(auth: FirebaseAuth?) {
                                 if (!result.isSuccessful) message = result.exception?.localizedMessage ?: "Unable to authenticate. Try again."
                             }
                         }
-                    }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Mlx.Brand900, contentColor = Color.White)) {
                         if (busy) CircularProgressIndicator(color = Color.White) else Text(if (create) "Create account" else "Sign in", color = Color.White)
                     }
-                    TextButton(onClick = { create = !create; message = "" }, enabled = !busy) {
+                    TextButton(onClick = { create = !create; message = "" }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text(if (create) "Already have an account? Sign in" else "New to MedLenX? Create an account")
                     }
-                    TextButton(onClick = {
-                        if (email.isBlank()) message = "Enter your email first."
-                        else {
-                            busy = true
-                            auth.sendPasswordResetEmail(email.trim()).addOnCompleteListener {
-                                busy = false
-                                message = if (it.isSuccessful) "If the address is registered, a reset email will be sent."
-                                    else "Could not send a reset email. Check the address and try again."
-                            }
-                        }
-                    }, enabled = !busy) { Text("Forgot password?") }
-                    Text("This device keeps local data shared between sign-ins. Use only on a single-user device.", style = MaterialTheme.typography.bodySmall)
+
                 }
+            }
+            }
+            Row(Modifier.fillMaxWidth().background(Color(0xFFEFF3F8), RoundedCornerShape(12.dp)).padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Filled.Info, contentDescription = null, tint = Mlx.Text500, modifier = Modifier.size(18.dp))
+                Text("This device keeps local data shared between sign-ins. Use only on a single-user device.", style = MaterialTheme.typography.bodySmall, color = Mlx.Text500)
             }
         }
     }

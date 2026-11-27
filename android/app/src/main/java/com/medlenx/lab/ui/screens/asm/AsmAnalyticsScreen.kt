@@ -2,6 +2,9 @@ package com.medlenx.lab.ui.screens.asm
 
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import com.medlenx.lab.ui.components.EnterpriseEmpty
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
@@ -134,7 +137,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Team Analytics · Last 30 Days", style = MaterialTheme.typography.headlineSmall)
         Text("MPO Scope")
-        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { FilterChip(selected = selected.isBlank(), onClick = { selected = "" }, label = { Text("All My MPOs", maxLines = 1) }) }
             items(team, key = { it.uid }) { person ->
                 FilterChip(selected = selected == person.uid, onClick = { selected = person.uid }, modifier = Modifier.widthIn(max = 220.dp),
@@ -184,6 +187,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
             }
         } }
         Text("Recent Prescriptions", style = MaterialTheme.typography.titleMedium)
+        if (events.isEmpty()) EnterpriseEmpty("No Recent Prescriptions", "Synced prescriptions from your team will appear here.", Icons.Filled.Description)
         events.take(20).forEach { event -> MlxCard { Column(Modifier.padding(4.dp)) {
             val rx = event.prescription
             Text("${rx.doctorName} · ${rx.doctorSpecialty}")
