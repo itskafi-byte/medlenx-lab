@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import com.medlenx.lab.ui.components.PrimaryAction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -69,7 +69,7 @@ fun PharmacyVisitSheet(vm: FieldWorkViewModel, onClose: () -> Unit) {
             }) { Text("Allow / refresh optional GPS") }
             vm.gpsFix?.let { Text("GPS pin: ${it.lat}, ${it.lng}", style = MaterialTheme.typography.bodySmall) }
             vm.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = { vm.savePharmacy(name, chemist, territory, district, stock, brands, competitor, amount, notes, onClose) }, enabled = !vm.busy) { Text("Save visit") }
+            PrimaryAction(onClick = { vm.savePharmacy(name, chemist, territory, district, stock, brands, competitor, amount, notes, onClose) }, enabled = !vm.busy) { Text("Save visit") }
             Spacer(Modifier.height(20.dp))
         }
     }

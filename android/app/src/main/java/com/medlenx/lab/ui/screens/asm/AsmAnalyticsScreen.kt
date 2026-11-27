@@ -2,6 +2,16 @@ package com.medlenx.lab.ui.screens.asm
 
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import com.medlenx.lab.ui.components.PrimaryAction
+import com.medlenx.lab.ui.components.MetricTile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -121,30 +131,47 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
             catch (e: Exception) { Toast.makeText(context, e.message ?: "Could not export analytics", Toast.LENGTH_LONG).show() }
         }
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Team analytics · last 30 days", style = MaterialTheme.typography.headlineSmall)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Team Analytics · Last 30 Days", style = MaterialTheme.typography.headlineSmall)
         Text("MPO Scope")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = selected.isBlank(), onClick = { selected = "" }, label = { Text("All My MPOs") })
-            team.forEach { person -> FilterChip(selected = selected == person.uid, onClick = { selected = person.uid }, label = { Text("${person.displayName} · ${person.territory}") }) }
+        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { FilterChip(selected = selected.isBlank(), onClick = { selected = "" }, label = { Text("All My MPOs", maxLines = 1) }) }
+            items(team, key = { it.uid }) { person ->
+                FilterChip(selected = selected == person.uid, onClick = { selected = person.uid }, modifier = Modifier.widthIn(max = 220.dp),
+                    label = { Text("${person.displayName} · ${person.territory}", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { export(false) }) { Text("Export CSV") }
-            Button(onClick = { export(true) }) { Text("Export PDF") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrimaryAction(onClick = { export(false) }, modifier = Modifier.weight(1f)) { Text("Export CSV", maxLines = 1) }
+            PrimaryAction(onClick = { export(true) }, modifier = Modifier.weight(1f)) { Text("Export PDF", maxLines = 1) }
         }
-        MlxCard { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Prescriptions: ${month.count()} · Today ${kpis.totalPrescriptions.today} · Week ${kpis.totalPrescriptions.week}")
-            Text("Identified medicines: ${items.count()} · Active doctors: $doctors")
-            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market share · $ownCompany: ${kpis.marketShare.percentage}%" else "Market share: unavailable")
+        MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("Total Prescriptions", month.count().toString(), Modifier.weight(1f))
+                MetricTile("Today / Week", "${kpis.totalPrescriptions.today} / ${kpis.totalPrescriptions.week}", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("Identified Medicines", items.count().toString(), Modifier.weight(1f))
+                MetricTile("Active Doctors", doctors.toString(), Modifier.weight(1f))
+            }
+            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market Share · $ownCompany: ${kpis.marketShare.percentage}%" else "Market Share: unavailable", style = MaterialTheme.typography.bodySmall)
         } }
-        MlxCard { Column { Text("Most prescribed medicines", style = MaterialTheme.typography.titleMedium); MostPrescribedBarChart(bar.toBarData()) } }
-        MlxCard { Column {
-            Text("Share of voice", style = MaterialTheme.typography.titleMedium)
-            val (caption, value) = shares.centreSoV(ownCompany)
-            ShareOfVoiceDonut(shares.toDonutData(), caption, value, ownCompany = ownCompany)
+        MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
+            Text("Most Prescribed Medicines", style = MaterialTheme.typography.titleMedium)
+            if (brands.isEmpty()) Text("No prescription data in the last 30 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            else MostPrescribedBarChart(bar.toBarData())
+        } }
+        MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
+            Text("Share of Voice", style = MaterialTheme.typography.titleMedium)
+            if (companyRows.isEmpty()) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                Text("No Share of Voice data in the last 30 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                val (caption, value) = shares.centreSoV(ownCompany)
+                ShareOfVoiceDonut(shares.toDonutData(), caption, value, ownCompany = ownCompany)
+            }
         } }
         MlxCard { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Doctor leaderboard", style = MaterialTheme.typography.titleMedium)
+            Text("Doctor Leaderboard", style = MaterialTheme.typography.titleMedium)
             Text("Grouped by doctor name and specialty; matching names may be combined.", style = MaterialTheme.typography.bodySmall)
             if (leaders.isEmpty()) Text("No doctor activity in this period.")
             leaders.take(20).forEach { group ->
@@ -156,7 +183,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
                     (ownAverage?.let { "Avg own share ${String.format(java.util.Locale.US, "%.1f", it)}%" } ?: "Share unavailable"))
             }
         } }
-        Text("Recent prescriptions", style = MaterialTheme.typography.titleMedium)
+        Text("Recent Prescriptions", style = MaterialTheme.typography.titleMedium)
         events.take(20).forEach { event -> MlxCard { Column(Modifier.padding(4.dp)) {
             val rx = event.prescription
             Text("${rx.doctorName} · ${rx.doctorSpecialty}")

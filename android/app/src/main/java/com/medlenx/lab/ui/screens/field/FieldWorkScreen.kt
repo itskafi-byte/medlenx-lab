@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import com.medlenx.lab.ui.components.PrimaryAction
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Card
+import com.medlenx.lab.ui.components.EnterpriseCard
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -52,7 +52,7 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
     var callSheet by remember { mutableStateOf(false) }
     var pharmacySheet by remember { mutableStateOf(false) }
     val time = remember { DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US) }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Daily field workflow", style = MaterialTheme.typography.headlineSmall)
         if (member == null) Text("Waiting for a verified MPO membership. Field records cannot be saved yet.")
         vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -68,9 +68,9 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
                     androidx.compose.material3.FilterChip(selected = chamber == "MORNING", onClick = { chamber = "MORNING" }, label = { Text("Morning Chamber") })
                     androidx.compose.material3.FilterChip(selected = chamber == "EVENING", onClick = { chamber = "EVENING" }, label = { Text("Evening Chamber") })
                 }
-                Button(onClick = { callSheet = true }, enabled = member != null) { Text("Log Doctor Call") }
+                PrimaryAction(onClick = { callSheet = true }, enabled = member != null) { Text("Log Doctor Call") }
                 todayCalls.filter { it.session == chamber }.forEach { call ->
-                    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                    EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                         Text("${call.doctorName} · ${call.specialty}")
                         Text("${java.time.Instant.ofEpochMilli(call.visitedAt).atZone(ZoneId.systemDefault()).format(time)} · ${call.syncStatus}")
                     } }
@@ -79,8 +79,8 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
             1 -> {
                 Text("Today's visits: ${todayPharmacies.count()} · goal 15–20")
                 Text("Orders: BDT ${String.format(java.util.Locale.US, "%.2f", todayPharmacies.sumOf { it.orderAmountBdt })} · Stock-outs: ${todayPharmacies.count { it.stockStatus == "OUT_OF_STOCK" }}")
-                Button(onClick = { pharmacySheet = true }, enabled = member != null) { Text("Log Pharmacy Visit") }
-                todayPharmacies.forEach { visit -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                PrimaryAction(onClick = { pharmacySheet = true }, enabled = member != null) { Text("Log Pharmacy Visit") }
+                todayPharmacies.forEach { visit -> EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                     Text("${visit.pharmacyName} · ${visit.stockStatus.replace('_', ' ')}")
                     Text("BDT ${String.format(java.util.Locale.US, "%.2f", visit.orderAmountBdt)} · ${visit.syncStatus}")
                 } } }

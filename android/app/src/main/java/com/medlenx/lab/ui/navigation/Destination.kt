@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -21,7 +22,7 @@ sealed class Destination(val route: String, val label: String, val icon: ImageVe
     data object Scan : Destination("scan", "Scan", Icons.Rounded.DocumentScanner)
     data object FieldWork : Destination("field-work", "Field / DCR", Icons.Filled.Description)
     data object AsmDashboard : Destination("asm-dashboard", "Team", Icons.Rounded.Groups)
-    data object AsmOps : Destination("asm-ops", "Manage", Icons.Filled.Settings)
+    data object AsmOps : Destination("asm-ops", "Manage", Icons.Rounded.Tune)
     data class MpoDetail(val mpoUid: String) : Destination("mpo-detail/" + android.net.Uri.encode(mpoUid), "MPO Detail", Icons.Rounded.Groups)
     data object Analytics : Destination("analytics", "Analytics", Icons.Rounded.Analytics)
     data object Hub : Destination("hub", "Hub", Icons.Rounded.Hub)

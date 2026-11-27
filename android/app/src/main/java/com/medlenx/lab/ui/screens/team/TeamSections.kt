@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PinDrop
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -127,12 +128,20 @@ fun TeamMapSection(
     val compHeavy = regions.count { it.items > 0 && it.sov < 50 }
 
     MlxCard {
-        SectionHeader(
-            title = if (densityOnly) "Team scan locations" else "Territory Penetration Heatmap",
-            icon = Icons.Filled.Map,
-            subtitle = if (densityOnly) "Synced scans with valid coordinates; older scans may not have a pin." else
-                "Live scan locations mapped across Bangladesh — bubble size = volume, " +
-                "colour = your company's market penetration",
+        if (densityOnly) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).background(Color(0xFFEFF6FF), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Map, contentDescription = null, tint = Mlx.Brand600, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Team Scan Locations", style = MlxType.CardTitle)
+                    Text("Synced scans with valid coordinates; older scans may not have a pin.", style = MlxType.Meta)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        } else SectionHeader(
+            title = "Territory Penetration Heatmap", icon = Icons.Filled.Map,
+            subtitle = "Live scan locations mapped across Bangladesh — bubble size = volume, colour = your company's market penetration",
         )
         if (!densityOnly) MlxSegmented(
             options = MapMode.entries.map { it.label },
@@ -142,8 +151,8 @@ fun TeamMapSection(
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
-            MiniKpiTile("Districts covered", districts.toString(), Modifier.weight(1f))
-            MiniKpiTile(if (densityOnly) "Scans with coordinates" else "Total items", if (densityOnly) points.count().toString() else totalItems.toString(), Modifier.weight(1f))
+            MiniKpiTile("Districts Covered", districts.toString(), Modifier.weight(1f))
+            MiniKpiTile(if (densityOnly) "Scans With Coordinates" else "Total items", if (densityOnly) points.count().toString() else totalItems.toString(), Modifier.weight(1f))
         }
         if (!densityOnly) {
             Spacer(Modifier.height(MlxD.Space2))

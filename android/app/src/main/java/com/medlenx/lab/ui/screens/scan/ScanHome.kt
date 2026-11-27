@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material3.Button
+import com.medlenx.lab.ui.components.PrimaryAction
+import com.medlenx.lab.ui.components.SecondaryAction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
@@ -132,7 +134,7 @@ fun ScanHome(
                     else "This image is unavailable or requires legacy review.",
                     style = MlxType.BodySmall,
                 )
-                OutlinedButton(onClick = { selected = null; onOpenAudit(listOf(rx).toRecentRxRows().first()) },
+                SecondaryAction(onClick = { selected = null; onOpenAudit(listOf(rx).toRecentRxRows().first()) },
                     modifier = Modifier.fillMaxWidth()) { Text("View saved audit") }
             }
         }
@@ -141,12 +143,12 @@ fun ScanHome(
         val twoColumns = maxWidth >= 560.dp
         if (twoColumns) {
             Row(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     CaptureHero(onCamera, onGallery)
-                    if (vm.online && vm.queuedScans > 0) Button(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
+                    if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
                     com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                     DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                     MonthlyBrandTargets(vm.monthlyBrandKpis)
@@ -160,11 +162,11 @@ fun ScanHome(
             }
         } else {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 CaptureHero(onCamera, onGallery)
-                if (vm.online && vm.queuedScans > 0) Button(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
+                if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
                 com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                 DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                 MonthlyBrandTargets(vm.monthlyBrandKpis)
@@ -186,7 +188,7 @@ private fun ClaimAuditsCard(vm: ScanViewModel) {
                 Text("You have ${vm.claimableAudits} unassigned offline scans.", style = MlxType.CardTitle)
                 Text("Only scans assigned to this account can be claimed. Connect to verify your approved company.",
                     style = MlxType.BodySmall, color = Mlx.Text500)
-                Button(onClick = vm::prepareClaim, enabled = !vm.claimBusy, modifier = Modifier.fillMaxWidth()) {
+                PrimaryAction(onClick = vm::prepareClaim, enabled = !vm.claimBusy, modifier = Modifier.fillMaxWidth()) {
                     Text(if (vm.claimBusy) "Verifying…" else "Assign to company & Sync")
                 }
             }

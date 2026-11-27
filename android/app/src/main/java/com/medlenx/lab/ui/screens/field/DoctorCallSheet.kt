@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import com.medlenx.lab.ui.components.PrimaryAction
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +58,7 @@ fun DoctorCallSheet(vm: FieldWorkViewModel, session: String, onClose: () -> Unit
             }) { Text("Allow / refresh optional GPS") }
             vm.gpsFix?.let { Text("GPS pin: ${it.lat}, ${it.lng}", style = MaterialTheme.typography.bodySmall) }
             vm.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = { vm.saveCall(name, specialty, session, brands, samples, literature, notes, onClose) }, enabled = !vm.busy) { Text("Save call") }
+            PrimaryAction(onClick = { vm.saveCall(name, specialty, session, brands, samples, literature, notes, onClose) }, enabled = !vm.busy) { Text("Save call") }
             Spacer(Modifier.height(20.dp))
         }
     }

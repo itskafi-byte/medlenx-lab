@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.medlenx.lab.ui.components.OfficerAvatar
 import com.medlenx.lab.ui.theme.Mlx
@@ -60,11 +61,11 @@ fun MlxTopBar(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth().hazeEffect(state = hazeState, style = AppBarHaze)) {
-        val compact = maxWidth < 390.dp || LocalDensity.current.fontScale > 1.3f
+        val compact = maxWidth < 360.dp || LocalDensity.current.fontScale > 1.15f
         if (compact) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BrandHeader(Modifier.weight(1f))
+                    BrandHeader(Modifier.weight(1f), compact = false)
                     RolePill(roleLabel)
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.End,
@@ -76,9 +77,9 @@ fun MlxTopBar(
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                BrandHeader(Modifier.weight(1f))
+                BrandHeader(Modifier.weight(1f), compact = maxWidth < 440.dp)
                 RolePill(roleLabel)
                 HeaderActions(state, avatarUri, avatarId, onSearchClick, onSettingsClick)
             }
@@ -88,22 +89,22 @@ fun MlxTopBar(
 
 @Composable
 private fun RolePill(label: String) {
-    Text(label, color = Mlx.Brand600, style = MlxType.MicroPill,
-        modifier = Modifier.background(Mlx.Brand200, CircleShape).padding(horizontal = 8.dp, vertical = 4.dp))
+    Text(if (label.contains("ASM", ignoreCase = true) || label.contains("AM", ignoreCase = true)) "ASM" else "MPO", color = Mlx.Brand600, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+        modifier = Modifier.background(Mlx.Brand200, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp))
 }
 
 @Composable
-private fun BrandHeader(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun BrandHeader(modifier: Modifier = Modifier, compact: Boolean = false) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         BrandTile(size = 32.dp)
-        Text("MedLenX Lab", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            color = Mlx.Text900, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (compact) "MedLenX" else "MedLenX Lab", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            color = Mlx.Text900, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 private fun HeaderActions(state: TopBarState, avatarUri: String?, avatarId: String?, onSearchClick: () -> Unit, onSettingsClick: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onSearchClick) {
             Icon(Icons.Filled.Search, contentDescription = "Search", tint = Mlx.Text900)
         }

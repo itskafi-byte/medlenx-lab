@@ -1,5 +1,25 @@
 package com.medlenx.lab.ui.screens.asm
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import com.medlenx.lab.ui.components.EnterpriseCard
+import com.medlenx.lab.ui.components.PrimaryAction
+import com.medlenx.lab.ui.components.SecondaryAction
+import com.medlenx.lab.ui.components.MetricTile
+import com.medlenx.lab.ui.components.EnterpriseStatusPill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -80,17 +100,31 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             state.copy(scans = state.scans.filter { it.createdByUid in assigned })
         }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), TeamFeedState())
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Zone command", style = MaterialTheme.typography.headlineSmall)
-        Text("${session?.zone.orEmpty()} · ${session?.district.orEmpty()}")
-        OutlinedButton(onClick = { vm.refresh(); refreshGeneration++ }) { Text("Refresh team data") }
-        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Team prescriptions: ${today.count()} today · ${scans.count { it.createdAt >= days30 }} in 30 days")
-            Text("Active MPOs today: $active / ${team.count()}")
-            Text(if (monthlyTarget > 0) "Monthly target achievement: ${monthScans.count() * 100 / monthlyTarget}%" else "Monthly target achievement: not allocated")
-            Text("DCRs today: $submitted submitted · ${team.count() - submitted} pending")
-            Text("Stock-out visits today: ${visits.count { it.visitedAt in start until end && it.stockStatus == "OUT_OF_STOCK" }}")
-            Text("Off-territory alerts: ${today.count { it.territoryVerdict == "OFF_TERRITORY" }} today · ${today.count { it.territoryVerdict == "UNKNOWN" }} unknown", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Zone Command", style = MaterialTheme.typography.headlineSmall)
+                Text("${session?.zone.orEmpty()} · ${session?.district.orEmpty()}", style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            SecondaryAction(onClick = { vm.refresh(); refreshGeneration++ }) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(" Refresh", maxLines = 1)
+            }
+        }
+        EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("Team Rx", "${today.count()} today · ${scans.count { it.createdAt >= days30 }} / 30d", Modifier.weight(1f))
+                MetricTile("Active MPOs", "$active / ${team.count()}", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("Monthly Target", if (monthlyTarget > 0) "${monthScans.count() * 100 / monthlyTarget}%" else "Not set", Modifier.weight(1f))
+                MetricTile("DCRs Today", "$submitted sent · ${team.count() - submitted} pending", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("Stock-Outs", "${visits.count { it.visitedAt in start until end && it.stockStatus == "OUT_OF_STOCK" }} today", Modifier.weight(1f))
+                MetricTile("Off-Territory", "${today.count { it.territoryVerdict == "OFF_TERRITORY" }} alerts · ${today.count { it.territoryVerdict == "UNKNOWN" }} unknown", Modifier.weight(1f))
+            }
         } }
         Text("Assigned MPOs", style = MaterialTheme.typography.titleLarge)
         if (team.isEmpty()) Text("No active assigned MPOs in the local roster. Refresh when online.")
@@ -102,20 +136,30 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             val dcr = reports.firstOrNull { it.userId == mpo.uid && it.reportDate == day.toString() }
             val callsToday = calls.filter { it.userId == mpo.uid && it.visitedAt in start until end }
             val pharmacies = visits.count { it.userId == mpo.uid && it.visitedAt in start until end }
-            val status = when { today.any { it.creatorUid == mpo.uid && it.territoryVerdict == "OFF_TERRITORY" } -> "Off-Territory Flag"; dcr?.status in listOf("SUBMITTED", "REVIEWED") -> "DCR Submitted"; mineToday > 0 || callsToday.isNotEmpty() || pharmacies > 0 -> "Active Today"; else -> "No Activity" }
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val status = when { today.any { it.creatorUid == mpo.uid && it.territoryVerdict == "OFF_TERRITORY" } -> "Off-Territory Flag"; dcr?.status in listOf("SUBMITTED", "REVIEWED") -> "DCR Sent"; mineToday > 0 || callsToday.isNotEmpty() || pharmacies > 0 -> "Active Today"; else -> "No Activity" }
+            EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, size = 40.dp)
-                    Column { Text(mpo.displayName, style = MaterialTheme.typography.titleMedium); Text("${mpo.employeeId} · ${mpo.territory}") }
+                    Column(Modifier.weight(1f)) {
+                        Text(mpo.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${mpo.employeeId} · ${mpo.territory}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    EnterpriseStatusPill(status, when (status) { "DCR Sent" -> Color(0xFFDBEAFE); "Active Today" -> Color(0xFFDCFCE7); "Off-Territory Flag" -> Color(0xFFFEE2E2); else -> Color(0xFFF1F5F9) }, Color(0xFF334155))
                 }
-                Text(status, style = MaterialTheme.typography.labelMedium)
-                Text("Rx today $mineToday / $daily")
-                LinearProgressIndicator(progress = { if (daily > 0) (mineToday.toFloat() / daily).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
-                Text(if (target != null && target.monthlyRxTarget > 0) "Month: $mineMonth / ${target.monthlyRxTarget} · ${mineMonth * 100 / target.monthlyRxTarget}%" else "Month: $mineMonth · no target")
-                Text("Doctor calls ${callsToday.count { it.session == "MORNING" }} morning / ${callsToday.count { it.session == "EVENING" }} evening · Pharmacy $pharmacies")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onInspect(mpo.uid) }) { Text("Inspect MPO") }
-                    OutlinedButton(onClick = { onCoTravel(mpo.uid) }) { Text("Log Co-Travel") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Rx Today", style = MaterialTheme.typography.labelMedium)
+                    Text("$mineToday / $daily", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+                val progress = if (daily > 0) (mineToday.toFloat() / daily).coerceIn(0f, 1f) else 0f
+                Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFFE2E8F0), RoundedCornerShape(50))
+                    .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f) }) {
+                    Box(Modifier.fillMaxWidth(progress).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)))
+                }
+                Text(if (target != null && target.monthlyRxTarget > 0) "Month Target: $mineMonth / ${target.monthlyRxTarget} · ${mineMonth * 100 / target.monthlyRxTarget}%" else "Month Target: $mineMonth · not set", style = MaterialTheme.typography.bodySmall)
+                Text("Doctor Calls: ${callsToday.count { it.session == "MORNING" }}M / ${callsToday.count { it.session == "EVENING" }}E · Pharmacy: $pharmacies", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryAction(onClick = { onInspect(mpo.uid) }, modifier = Modifier.weight(1f)) { Text("Inspect MPO", maxLines = 1) }
+                    SecondaryAction(onClick = { onCoTravel(mpo.uid) }, modifier = Modifier.weight(1f)) { Text("Log Co-Travel", maxLines = 1) }
                 }
             } }
         }

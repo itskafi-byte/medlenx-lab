@@ -132,7 +132,7 @@ fun AnalyticsScreen(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { scrollTop = it.positionInRoot().y.toInt() }
-            .verticalScroll(scrollState),
+            .verticalScroll(scrollState).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FilterBar(

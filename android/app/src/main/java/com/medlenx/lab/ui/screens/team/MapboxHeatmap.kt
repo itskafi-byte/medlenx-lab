@@ -48,6 +48,7 @@ internal fun MapboxHeatmapLayer(
     MapboxMap(
         modifier = modifier,
         mapViewportState = viewport,
+        scaleBar = {},
     ) {
         bubbles.forEach { b ->
             CircleAnnotation(point = Point.fromLngLat(b.lng, b.lat)) {

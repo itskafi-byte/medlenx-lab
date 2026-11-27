@@ -2,6 +2,7 @@ package com.medlenx.lab.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
@@ -103,10 +104,12 @@ val MlxTypography = Typography(
     titleLarge = MlxType.CardTitle,
     titleMedium = MlxType.CardTitle,
     titleSmall = MlxType.BodySmall,
-    bodyLarge = MlxType.Body,
+    // Material components supply their own content colour. Fixed colours here
+    // would override ButtonDefaults.contentColor through LocalTextStyle.
+    bodyLarge = MlxType.Body.copy(color = Color.Unspecified),
     bodyMedium = MlxType.BodySmall,
     bodySmall = MlxType.Meta,
-    labelLarge = MlxType.CardTitle,
+    labelLarge = MlxType.CardTitle.copy(color = Color.Unspecified),
     labelMedium = MlxType.MicroPill,
     labelSmall = MlxType.RegulatoryPill,
 )
