@@ -190,7 +190,7 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             val status = when { today.any { it.creatorUid == mpo.uid && it.territoryVerdict == "OFF_TERRITORY" } -> "Off-Territory Flag"; dcr?.status in listOf("SUBMITTED", "REVIEWED") -> "DCR Sent"; mineToday > 0 || callsToday.isNotEmpty() || pharmacies > 0 -> "Active Today"; else -> "No Activity" }
             EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { onInspect(mpo.uid) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, size = 40.dp)
+                    OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, fallbackName = mpo.displayName, size = 40.dp)
                     Column(Modifier.weight(1f)) {
                         Text(mpo.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(joinMeta(mpo.employeeId, mpo.territory), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -217,7 +217,7 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
         TeamFeed(feed, onScan = { live ->
             val local = scans.firstOrNull { it.scanId == live.id && it.creatorUid == live.createdByUid }
             if (local != null) selectedRx = local else liveRx = live
-        }, onMedicine = { quickDrug = it })
+        }, onMedicine = { quickDrug = it }, ownCompany = ownCompany)
         val points = scans.mapNotNull { rx ->
             val lat = rx.lat; val lng = rx.lng
             if (lat == null || lng == null || !lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) null

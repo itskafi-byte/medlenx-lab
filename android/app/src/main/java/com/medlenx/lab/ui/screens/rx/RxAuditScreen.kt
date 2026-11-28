@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.rx
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -331,7 +333,7 @@ private fun AuditItemCard(
         // Brand + strength, dotted-underline as the web does, then the type/dosage meta.
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(MlxD.Space2)) {
             Text(
-                text = "${medicine.brandName} ${medicine.strength}".trim(),
+                text = "${displayMedicineText(medicine.brandName)} ${medicine.strength}".trim(),
                 style = MlxType.Body.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -406,7 +408,7 @@ private fun AuditItemCard(
             FlowRowCompat(horizontalSpacing = 6.dp, verticalSpacing = 6.dp) {
                 medicine.substitution?.let { sub ->
                     PillButton(
-                        text = "Own Portfolio Match: ${sub.ownBrand.brandName.ifBlank { "—" }}",
+                        text = "Own Portfolio Match: ${displayMedicineText(sub.ownBrand.brandName.ifBlank { "—" })}",
                         filled = false,
                         icon = Icons.Filled.AutoAwesome,
                         onClick = onPitchCard,
@@ -441,7 +443,7 @@ private fun AuditItemCard(
         }
 
         Text(
-            text = medicine.genericName,
+            text = displayMedicineText(medicine.genericName),
             style = MlxType.BodySmall,
             color = Mlx.Text600,
             modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
@@ -459,7 +461,7 @@ private fun AuditItemCard(
             ) {
                 CompanyBadge(name = medicine.company.orEmpty(), size = 20.dp)
                 Text(
-                    text = medicine.company.orEmpty().ifBlank { "Unknown Brand" },
+                    text = displayMedicineText(medicine.company.orEmpty().ifBlank { "Unknown Brand" }),
                     style = MlxType.BodySmall.copy(
                         fontWeight = if (isOwn) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (isOwn) FontStyle.Normal else FontStyle.Italic,

@@ -36,9 +36,9 @@ assert live_audit.index('        ClinicalStrip(') < live_audit.index('        Ma
 assert saved_audit.index('ClinicalStrip(') < saved_audit.index('MarketShareCard(') < saved_audit.index('ItemCards(')
 assert 'onExportCsv = {' in saved_audit and 'onCopyClipboard = {' in saved_audit
 assert 'fallbackName = rx.officerName' in ui and 'CircleCropTransformation()' in avatar
-assert 'URLEncoder.encode(it, "UTF-8")' in avatar and '&background=random&bold=true' in avatar
+assert "officerInitials" in avatar and "officerAvatarColor" in avatar and "ui-avatars.com" not in avatar
 assert '!imageUri.isNullOrBlank() && !photoFailed' in avatar and 'resource != null' in avatar
 assert 'profileDao.observe(currentUid)' in vm and 'currentCompanyName' in ui
 assert 'manufacturer.isNotEmpty() && company.isNotEmpty() && manufacturer.equals(company, ignoreCase = true)' in ui
-assert 'primaryContainer' in card and 'onPrimaryContainer' in card and 'surfaceVariant' in card
+assert 'MedicineChip(medicine.label, medicine.isOwnBrand' in card and 'MedicineChip' in (root/'ui/components/MedicineDisplay.kt').read_text()
 print('uipolishcheck: progress, chart geometry, avatar fallback and own-brand binding PASS (static only)')

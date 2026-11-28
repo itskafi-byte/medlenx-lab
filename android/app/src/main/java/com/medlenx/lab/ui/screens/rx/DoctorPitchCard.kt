@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.rx
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -138,7 +140,7 @@ fun DoctorPitchCard(
             ) {
                 PitchHeader(
                     subtitle = "$doctorName · Rx #$rxId · " +
-                        "${competitor.brandName} → ${own.brandName}",
+                        "${displayMedicineText(competitor.brandName)} → ${displayMedicineText(own.brandName)}",
                     onClose = onClose,
                 )
 
@@ -180,7 +182,7 @@ fun DoctorPitchCard(
                         textColor = Mlx.Ok600,
                         text = "Price position: ${substitution.unitDifferenceLabel.ifBlank {
                             formatDifference(substitution.unitDifference)
-                        }} lower per unit than ${competitor.brandName}",
+                        }} lower per unit than ${displayMedicineText(competitor.brandName)}",
                     )
 
                     // Bioequivalence - rgba(239,246,255,.60) / #DBEAFE / #1D4ED8.
@@ -309,9 +311,9 @@ private fun PitchHeader(subtitle: String, onClose: () -> Unit) {
 @Composable
 private fun CompareTable(competitor: MedexProduct, own: MedexProduct) {
     val rows = listOf(
-        Triple("Brand", competitor.brandName, own.brandName),
-        Triple("Company", competitor.company, own.company),
-        Triple("Generic", competitor.generic, own.generic),
+        Triple("Brand", displayMedicineText(competitor.brandName), displayMedicineText(own.brandName)),
+        Triple("Company", displayMedicineText(competitor.company), displayMedicineText(own.company)),
+        Triple("Generic", displayMedicineText(competitor.generic), displayMedicineText(own.generic)),
         Triple(
             "Strength/Form",
             strengthForm(competitor),

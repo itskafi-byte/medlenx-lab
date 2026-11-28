@@ -2,6 +2,18 @@ package com.medlenx.lab.ui.screens.asm
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Icon
+import com.medlenx.lab.ui.components.MedicineChip
+import com.medlenx.lab.ui.components.EnterpriseStatusPill
+import com.medlenx.lab.ui.components.displayMedicineText
+import com.medlenx.lab.ui.screens.analytics.donutColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -73,7 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** All widgets and exports derive from the same tenant/manager/roster-scoped snapshot. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel, onInspect: (String) -> Unit) {
     val session by vm.membership.collectAsState()
@@ -135,7 +147,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
     otherCompanies?.let { names -> ModalBottomSheet(onDismissRequest = { otherCompanies = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
             Text("Other Companies", style = MaterialTheme.typography.titleLarge)
-            names.forEach { name -> Text(name + "  ›", Modifier.fillMaxWidth().clickable { otherCompanies = null; companyKey = name }.padding(vertical = 8.dp)) }
+            names.forEach { name -> Text(displayMedicineText(name) + "  ›", Modifier.fillMaxWidth().clickable { otherCompanies = null; companyKey = name }.padding(vertical = 8.dp)) }
         }
     } }
     selectedRx?.takeIf { rx -> events.any { it.prescription.id == rx.id } }?.let { rx ->
@@ -144,40 +156,73 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
     selectedMedicine?.let { med -> MedexQuickInfoSheet(vm, med.medexProductId, med.brandName, med.generic) { selectedMedicine = null } }
     doctorGroup?.let { chosen ->
         val group = month.filter { event -> chosen.any { it.prescription.id == event.prescription.id } }
-        if (group.isNotEmpty()) ModalBottomSheet(onDismissRequest = { doctorGroup = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(joinMeta(group.first().prescription.doctorName, group.first().prescription.doctorSpecialty), style = MaterialTheme.typography.titleLarge)
+        if (group.isNotEmpty()) ModalBottomSheet(onDismissRequest = { doctorGroup = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(40.dp).background(Color(0xFFEFF6FF), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Person, contentDescription = null, tint = Color(0xFF1D4ED8)) }
+                    Column { Text(group.first().prescription.doctorName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); if (group.first().prescription.doctorSpecialty.isNotBlank()) Text(group.first().prescription.doctorSpecialty, style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B)) }
+                }
                 val withMeds = group.filter { it.medicines.isNotEmpty() }
                 val avg = if (withMeds.isEmpty() || ownCompany.isBlank()) "Unavailable" else String.format(java.util.Locale.US, "%.1f%%", withMeds.map { e -> e.medicines.count { isOwn(it.companyName) }.toDouble() / e.medicines.size }.average() * 100)
-                Text("${group.size} prescriptions · Average own share: $avg")
-                val topBrands = group.flatMap { it.medicines }.map { it.brandName }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(5)
-                Text("Top brands: " + topBrands.joinToString { "${it.key} (${it.value})" }.ifBlank { "None recorded" })
-                group.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { doctorGroup = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MetricTile("Prescriptions", "${group.size} Rx", Modifier.weight(1f)); MetricTile("Avg Own Share", avg, Modifier.weight(1f)) }
+                Text("Top Prescribed Brands", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                val topBrands = group.flatMap { it.medicines }.filter { it.brandName.isNotBlank() }.groupBy { it.brandName }.entries.sortedByDescending { it.value.size }.take(5)
+                if (topBrands.isEmpty()) Text("No brands recorded.", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    topBrands.forEach { entry -> val med = entry.value.first(); MedicineChip("${entry.key} · ${entry.value.size}", isOwn(med.companyName), onClick = { selectedMedicine = med }) }
+                }
+                Text("Prescriptions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                group.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, ownCompany, onClick = { doctorGroup = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
             }
         }
     }
     brandKey?.let { key ->
         val matching = month.filter { e -> e.medicines.any { it.brandName == key } }
-        ModalBottomSheet(onDismissRequest = { brandKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(key, style = MaterialTheme.typography.titleLarge)
+        val matchingItems = items.count { it.brandName == key }
+        ModalBottomSheet(onDismissRequest = { brandKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(displayMedicineText(key), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 matching.firstOrNull()?.medicines?.firstOrNull { it.brandName == key }?.let { med ->
-                    Text(joinMeta(med.generic, med.companyName, med.dosageForm, med.strength))
+                    Text(joinMeta(displayMedicineText(med.generic), displayMedicineText(med.companyName), med.dosageForm, med.strength), style = MaterialTheme.typography.bodySmall)
+                    EnterpriseStatusPill(if (med.companyName.isNullOrBlank() || ownCompany.isBlank()) "Company unavailable" else if (isOwn(med.companyName)) "Own" else "Competitor", if (isOwn(med.companyName)) Color(0xFFECFDF5) else Color(0xFFF1F5F9), if (isOwn(med.companyName)) Color(0xFF047857) else Color(0xFF475569))
                     TextButton(onClick = { selectedMedicine = med }) { Text("View MedEx catalogue") }
                 }
-                Text("${matching.size} prescriptions in the last 30 days")
-                matching.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { brandKey = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MetricTile("Prescriptions (30d)", "${matching.size} Rx", Modifier.weight(1f)); MetricTile("Share of medicines", String.format(java.util.Locale.US, "%.1f%%", if (items.isEmpty()) 0.0 else matchingItems * 100.0 / items.size), Modifier.weight(1f)) }
+                Text("Prescribing Doctors & MPOs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                matching.groupBy { joinMeta(it.prescription.doctorName.ifBlank { "Unknown doctor" }, it.prescription.creatorName.ifBlank { "Unknown MPO" }) }.entries.sortedByDescending { it.value.size }.forEach { entry ->
+                    Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth()) { Text(entry.key, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall); EnterpriseStatusPill("${entry.value.size} Rx", Color(0xFFF1F5F9), Color(0xFF475569)) }
+                        DrillProgress(if (matching.isEmpty()) 0f else entry.value.size.toFloat() / matching.size, Color(0xFF2563EB))
+                    }
+                }
+                matching.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, ownCompany, onClick = { brandKey = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
             }
         }
     }
     companyKey?.let { key ->
         val matches = month.flatMap { e -> e.medicines.filter { it.companyName == key }.map { e.prescription.id to it.brandName } }
         val total = items.count { !it.companyName.isNullOrBlank() }
-        ModalBottomSheet(onDismissRequest = { companyKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(key, style = MaterialTheme.typography.titleLarge)
-                matches.groupBy { it.second.ifBlank { "Unidentified medicine" } }.entries.sortedByDescending { it.value.size }.forEach { entry ->
-                    Text("${entry.key}: ${entry.value.map { it.first }.distinct().size} prescriptions · ${if (total > 0) entry.value.size * 100 / total else 0}% of identified-company medicines")
+        val donut = shares.toDonutData()
+        val sliceIndex = donut.indexOfFirst { !it.isOthers && it.name == key }
+        val accent = if (sliceIndex >= 0) donutColors(donut, ownCompany)[sliceIndex] else Color(0xFF94A3B8)
+        ModalBottomSheet(onDismissRequest = { companyKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).background(accent, RoundedCornerShape(4.dp)))
+                    Text(displayMedicineText(key), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (isOwn(key)) EnterpriseStatusPill("Own", Color(0xFFECFDF5), Color(0xFF047857))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MetricTile("Total Mentions", matches.size.toString(), Modifier.weight(1f)); MetricTile("Share of Voice", String.format(java.util.Locale.US, "%.1f%%", if (total == 0) 0.0 else matches.size * 100.0 / total), Modifier.weight(1f)) }
+                Text("Brand Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Share of identified-company medicine mentions", style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
+                matches.groupBy { it.second }.entries.sortedByDescending { it.value.size }.forEach { entry ->
+                    Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)).clickable(enabled = entry.key.isNotBlank()) { companyKey = null; brandKey = entry.key }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(displayMedicineText(entry.key.ifBlank { "Unidentified medicine" }), Modifier.weight(1f), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            Text("${entry.value.map { it.first }.distinct().size} Rx  ·  ${String.format(java.util.Locale.US, "%.1f%%", if (total == 0) 0.0 else entry.value.size * 100.0 / total)}", style = MaterialTheme.typography.labelMedium)
+                        }
+                        DrillProgress(if (total == 0) 0f else entry.value.size.toFloat() / total, accent)
+                    }
                 }
             }
         }
@@ -257,23 +302,34 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
                 val withItems = group.filter { it.medicines.isNotEmpty() }
                 val ownAverage = if (withItems.isEmpty() || ownCompany.isBlank()) null else
                     withItems.map { rx -> rx.medicines.count { isOwn(it.companyName) }.toDouble() / rx.medicines.count() }.average() * 100
-                Row(Modifier.fillMaxWidth().clickable { doctorGroup = group }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(36.dp).background(when (index) { 0 -> Color(0xFFFEF3C7); 1 -> Color(0xFFE2E8F0); 2 -> Color(0xFFFED7AA); else -> Color(0xFFF1F5F9) }, CircleShape), contentAlignment = Alignment.Center) {
-                        Text("#${index + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth().clickable { doctorGroup = group }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(36.dp).background(when (index) { 0 -> Color(0xFFFEF3C7); 1 -> Color(0xFFE2E8F0); 2 -> Color(0xFFFED7AA); else -> Color(0xFFF1F5F9) }, CircleShape), contentAlignment = Alignment.Center) { Text("#${index + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column { Text(sample.doctorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold); if (sample.doctorSpecialty.isNotBlank()) Text(sample.doctorSpecialty, style = MaterialTheme.typography.bodySmall) }
+                        DrillProgress(((ownAverage ?: 0.0) / 100).toFloat(), Color(0xFF2563EB))
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(sample.doctorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (sample.doctorSpecialty.isNotBlank()) Text(sample.doctorSpecialty, style = MaterialTheme.typography.bodySmall)
-                        androidx.compose.material3.LinearProgressIndicator(progress = { ((ownAverage ?: 0.0) / 100).toFloat() }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${group.size} Rx", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                        val bg = if ((ownAverage ?: 0.0) >= 25) Color(0xFFECFDF5) else if ((ownAverage ?: 0.0) > 0) Color(0xFFEFF6FF) else Color(0xFFF1F5F9)
+                        val fg = if ((ownAverage ?: 0.0) >= 25) Color(0xFF047857) else if ((ownAverage ?: 0.0) > 0) Color(0xFF1D4ED8) else Color(0xFF475569)
+                        EnterpriseStatusPill(ownAverage?.let { String.format(java.util.Locale.US, "%.1f%% Own", it) } ?: "Unavailable", bg, fg)
                     }
-                    Text("${group.size} Rx\n${ownAverage?.let { String.format(java.util.Locale.US, "%.1f%% Own", it) } ?: "Share unavailable"}  ›", style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "Inspect doctor", modifier = Modifier.size(18.dp))
                 }
                 HorizontalDivider()
             }
         } }
         Text("Recent Prescriptions", style = MaterialTheme.typography.titleMedium)
         if (events.isEmpty()) EnterpriseEmpty("No Recent Prescriptions", "Synced prescriptions from your team will appear here.", Icons.Filled.Description)
-        events.take(20).forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+        events.take(20).forEach { event -> SupervisorRxCard(event.prescription, event.medicines, ownCompany, onClick = { selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
         Text("Team data reflects synced results; older scans may lack capture metadata. CSV includes the last 30 days.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Rounded progress track with no Material stop indicator. */
+@Composable
+private fun DrillProgress(progress: Float, color: Color) {
+    Box(Modifier.fillMaxWidth().height(6.dp).background(Color(0xFFE2E8F0), CircleShape)) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(6.dp).background(color, CircleShape))
     }
 }

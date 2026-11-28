@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.scan
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -214,15 +216,15 @@ fun MedicineCard(
                                 // and squeezed the brand into a column one word tall.
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = p.brandName,
+                                        text = displayMedicineText(p.brandName),
                                         style = MlxType.BodySmall,
                                         color = Mlx.Text900,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = p.generic.ifBlank { p.ingredient }
-                                            .ifBlank { p.strength.ifBlank { p.form } },
+                                        text = displayMedicineText(p.generic.ifBlank { p.ingredient }
+                                            .ifBlank { p.strength.ifBlank { p.form } }),
                                         style = MlxType.MicroPill,
                                         color = Mlx.Text600,
                                         maxLines = 1,
@@ -856,7 +858,7 @@ private fun ProductCell(
             size = 48.dp,
         )
         Text(
-            text = product.brandName,
+            text = displayMedicineText(product.brandName),
             style = MlxType.BodySmall.copy(fontWeight = FontWeight.Bold),
             color = if (own) Mlx.Ok600 else Mlx.Text900,
             maxLines = 1,
@@ -873,7 +875,7 @@ private fun ProductCell(
             // The web prints only the manufacturer's first word here (`c.company.split(' ')[0]`)
             // to keep the narrow cell to one line - "Square", not "Square Pharmaceuticals Ltd.".
             Text(
-                text = product.company.trim().split(" ").firstOrNull().orEmpty(),
+                text = displayMedicineText(product.company.trim().split(" ").firstOrNull().orEmpty()),
                 style = MlxType.Footnote,
                 color = Mlx.Text500,
                 maxLines = 1,

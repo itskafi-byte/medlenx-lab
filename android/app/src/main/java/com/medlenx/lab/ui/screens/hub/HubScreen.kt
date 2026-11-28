@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.hub
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -510,12 +512,12 @@ private fun DgdaBannedRow(row: DgdaBannedRow) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MlxType.CardTitle, color = Mlx.Text900)
+            Text(text = displayMedicineText(title), style = MlxType.CardTitle, color = Mlx.Text900)
             // The generic is dropped from the subtitle when it only repeats the
             // brand, which is the common case in this file.
             Text(
                 text = listOf(row.generic, row.reason)
-                    .filter { it.isNotBlank() && it != title }
+                    .filter { it.isNotBlank() && it != title }.map(::displayMedicineText)
                     .joinToString(" • ")
                     .ifBlank { "—" },
                 style = MlxType.Meta,
@@ -540,10 +542,10 @@ private fun DgdaAdjustedRow(row: DgdaAdjustedRow) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MlxType.CardTitle, color = Mlx.Text900)
+            Text(text = displayMedicineText(title), style = MlxType.CardTitle, color = Mlx.Text900)
             Text(
                 text = listOf(row.generic, row.note)
-                    .filter { it.isNotBlank() && it != title }
+                    .filter { it.isNotBlank() && it != title }.map(::displayMedicineText)
                     .joinToString(" • ")
                     .ifBlank { "—" },
                 style = MlxType.Meta,
@@ -570,14 +572,14 @@ private fun DgdaGazetteRow(row: DgdaPriceRow) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = row.brand.ifBlank { row.generic.ifBlank { "—" } },
+                text = displayMedicineText(row.brand.ifBlank { row.generic.ifBlank { "—" } }),
                 style = MlxType.CardTitle,
                 color = Mlx.Text900,
             )
             Text(
                 text = listOf(
-                    row.generic,
-                    row.company,
+                    displayMedicineText(row.generic),
+                    displayMedicineText(row.company),
                     listOf(row.strength, row.type).filter { it.isNotBlank() }
                         .joinToString(" "),
                 ).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "—" },
@@ -919,7 +921,7 @@ private fun TripsMoleculeCard(mol: TripsMoleculeVolume) {
                 verticalSpacing = MlxD.Space1,
             ) {
                 mol.brands.forEach { brand ->
-                    StatusPill(text = brand, tone = PillTone.Slate)
+                    StatusPill(text = displayMedicineText(brand), tone = PillTone.Slate)
                 }
             }
         }
@@ -1059,7 +1061,7 @@ private fun TopCompaniesHero(vm: HubViewModel) {
             ) {
                 CompanyBadge(name = entry.name, size = 28.dp)
                 Text(
-                    text = entry.name,
+                    text = displayMedicineText(entry.name),
                     style = MlxType.BodySmall,
                     color = Color.White,
                     maxLines = 1,
@@ -1089,7 +1091,7 @@ private fun ProductRow(product: MedexProduct) {
                     .weight(1f)
                     .padding(start = MlxD.Space3),
             ) {
-                Text(text = product.brandName, style = MlxType.CardTitle)
+                Text(text = displayMedicineText(product.brandName), style = MlxType.CardTitle)
                 Text(
                     text = listOf(product.type, product.strength)
                         .filter { it.isNotBlank() }
@@ -1099,7 +1101,7 @@ private fun ProductRow(product: MedexProduct) {
                 )
                 if (product.generic.isNotBlank()) {
                     Text(
-                        text = product.generic,
+                        text = displayMedicineText(product.generic),
                         style = MlxType.Meta,
                         color = Mlx.Text500,
                     )
@@ -1111,7 +1113,7 @@ private fun ProductRow(product: MedexProduct) {
                     ) {
                         CompanyBadge(name = product.company, size = 16.dp)
                         Text(
-                            text = product.company,
+                            text = displayMedicineText(product.company),
                             style = MlxType.MicroPill,
                             color = Mlx.Text600,
                             maxLines = 1,

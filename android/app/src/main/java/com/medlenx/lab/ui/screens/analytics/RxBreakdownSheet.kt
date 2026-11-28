@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.analytics
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -561,7 +563,7 @@ private fun ItemCard(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = listOf(line.brand, line.strength)
+                    text = listOf(displayMedicineText(line.brand), line.strength)
                         .filter { it.isNotBlank() }
                         .joinToString(" ")
                         .ifBlank { "Unknown Brand" },
@@ -598,7 +600,7 @@ private fun ItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 FieldLabel("Generic Composition")
                 Text(
-                    text = line.generic.ifBlank { "—" },
+                    text = displayMedicineText(line.generic.ifBlank { "—" }),
                     style = MlxType.BodySmall,
                     color = if (line.generic.isBlank()) Mlx.Text400 else Mlx.Text600,
                 )
@@ -617,7 +619,7 @@ private fun ItemCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = line.company,
+                            text = displayMedicineText(line.company),
                             style = MlxType.BodySmall.copy(
                                 fontWeight = if (own) FontWeight.Bold else FontWeight.Normal,
                             ),
@@ -692,7 +694,7 @@ private fun ItemCard(
                 verticalSpacing = 4.dp,
             ) {
                 PillButton(
-                    text = "Own Portfolio Match: ${portfolio.ownBrand.brandName}" +
+                    text = "Own Portfolio Match: ${displayMedicineText(portfolio.ownBrand.brandName)}" +
                         if (expanded) " ▲" else "",
                     filled = false,
                     icon = Icons.Filled.AutoAwesome,
@@ -884,7 +886,7 @@ private fun PortfolioChip(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = brand,
+            text = displayMedicineText(brand),
             style = MlxType.BodySmall.copy(fontWeight = FontWeight.Bold),
             color = if (emphasise) Mlx.VioletText else Mlx.Text900,
             maxLines = 1,
@@ -892,7 +894,7 @@ private fun PortfolioChip(
         )
         if (company.isNotBlank()) {
             Text(
-                text = "(${company})",
+                text = "(${displayMedicineText(company)})",
                 style = MlxType.RegulatoryPill,
                 color = Mlx.Text400,
             )

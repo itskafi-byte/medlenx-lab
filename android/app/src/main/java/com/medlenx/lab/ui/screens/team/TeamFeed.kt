@@ -23,6 +23,8 @@ import com.medlenx.lab.data.sync.TeamScan
 import com.medlenx.lab.data.sync.TeamMedicine
 import com.medlenx.lab.ui.screens.asm.joinMeta
 import com.medlenx.lab.data.repo.RxAudit
+import com.medlenx.lab.data.repo.MedicineMatcher
+import com.medlenx.lab.ui.components.displayMedicineText
 import com.medlenx.lab.ui.components.AuditMedicineChip
 import com.medlenx.lab.ui.components.AuditFeedCard
 import com.medlenx.lab.ui.components.MlxCard
@@ -32,7 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import android.text.format.DateUtils
 
 @Composable
-fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = null, onMedicine: ((TeamMedicine) -> Unit)? = null) {
+fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = null, onMedicine: ((TeamMedicine) -> Unit)? = null, ownCompany: String = "") {
     val state by feed.collectAsState()
     var selected by remember { mutableStateOf<TeamScan?>(null) }
     selected?.let { scan ->
@@ -44,7 +46,7 @@ fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = nul
                     Text(joinMeta(scan.doctor, scan.specialty))
                     Text(joinMeta(scan.officer, scan.territory))
                     scan.medicines.forEach { med ->
-                        Text(joinMeta(med.brand, med.generic, med.company, "${RxAudit.confidencePercentOf(med.confidence)}%"))
+                        Text(joinMeta(displayMedicineText(med.brand), displayMedicineText(med.generic), displayMedicineText(med.company), "${RxAudit.confidencePercentOf(med.confidence)}%"))
                     }
                 }
             },
@@ -62,7 +64,7 @@ fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = nul
                 AuditFeedCard(
                     doctor = scan.doctor,
                     time = if (capture == null && scan.timestamp != null) "Uploaded $relative" else relative,
-                    medicines = scan.medicines.map { AuditMedicineChip(it.brand.ifBlank { it.generic.ifBlank { "Unidentified medicine" } }) },
+                    medicines = scan.medicines.map { AuditMedicineChip(it.brand.ifBlank { it.generic.ifBlank { "Unidentified medicine" } }, ownCompany.isNotBlank() && MedicineMatcher.sameCompany(it.company, ownCompany)) },
                     attribution = "Scanned by ${scan.officer.ifBlank { "Officer (name unavailable)" }}",
                     officerAvatarId = scan.avatarId,
                     fallbackName = scan.officer.takeIf { scan.avatarResolved && scan.createdByUid.isNotBlank() && it.isNotBlank() },

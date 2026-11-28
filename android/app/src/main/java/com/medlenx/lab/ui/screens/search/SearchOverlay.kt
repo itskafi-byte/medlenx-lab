@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.search
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -199,7 +201,7 @@ fun SearchOverlay(
                             Spacer(Modifier.width(MlxD.Space3))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = r.brandName,
+                                    text = displayMedicineText(r.brandName),
                                     style = MlxType.BodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Mlx.Text900,
@@ -208,7 +210,7 @@ fun SearchOverlay(
                                     text = listOf(
                                         listOf(r.type, r.strength).filter { it.isNotBlank() }
                                             .joinToString(" "),
-                                        r.company,
+                                        displayMedicineText(r.company),
                                     ).filter { it.isNotBlank() }.joinToString(" • "),
                                     style = MlxType.Footnote,
                                     color = Mlx.Text500,

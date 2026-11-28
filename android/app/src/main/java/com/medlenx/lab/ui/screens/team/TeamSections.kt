@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.team
 
+import com.medlenx.lab.ui.components.displayMedicineText
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -453,7 +455,7 @@ fun TeamTargetsSection(
                 Column(Modifier.padding(bottom = MlxD.Space3)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = b.brandName,
+                            text = displayMedicineText(b.brandName),
                             style = MlxType.CardTitle,
                             color = Mlx.Text900,
                             modifier = Modifier.weight(1f),

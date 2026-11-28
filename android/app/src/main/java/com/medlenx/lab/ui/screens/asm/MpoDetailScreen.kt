@@ -100,7 +100,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
         TextButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null); Text(" Back to Team") }
         EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, size = 44.dp)
+                OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, fallbackName = mpo.displayName, size = 44.dp)
                 Column(Modifier.weight(1f)) {
                     Text(mpo.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(joinMeta(mpo.employeeId, mpo.territory, mpo.district), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -123,7 +123,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
                 if (scans.isEmpty()) EnterpriseEmpty("No Prescriptions Yet", "Synced prescriptions submitted by this MPO will appear here.", Icons.Filled.Description)
                 scans.forEach { rx ->
                     val rxMeds = auditEvents.firstOrNull { it.prescription.id == rx.id }?.medicines.orEmpty()
-                    SupervisorRxCard(rx, rxMeds, onClick = { selected = rx }, onMedicine = { quickMed = it })
+                    SupervisorRxCard(rx, rxMeds, ownCompany, onClick = { selected = rx }, onMedicine = { quickMed = it })
                 }
             }
             1 -> {

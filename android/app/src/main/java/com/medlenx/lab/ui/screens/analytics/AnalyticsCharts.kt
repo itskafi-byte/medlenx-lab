@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.medlenx.lab.data.repo.MedicineMatcher
+import com.medlenx.lab.ui.components.displayMedicineText
 import com.medlenx.lab.data.repo.PyMath
 import com.medlenx.lab.ui.components.PillTone
 import com.medlenx.lab.ui.components.StatusPill
@@ -66,7 +67,7 @@ private fun seriesColor(index: Int): Color = Mlx.ChartSeries[index % Mlx.ChartSe
  *    gives the named companies fixed hexes for the same reason);
  *  * the "Others" bucket, which is the web's slate (`others: '#94A3B8'`).
  */
-private fun donutColors(data: List<DonutDatum>, ownCompany: String): List<Color> {
+fun donutColors(data: List<DonutDatum>, ownCompany: String): List<Color> {
     val reserved = Mlx.Ok500
     val palette = Mlx.ChartSeries.filter { it != reserved }
     var next = 0
@@ -115,7 +116,7 @@ fun MostPrescribedBarChart(
             ) {
                 Column(modifier = Modifier.width(104.dp)) {
                     Text(
-                        text = datum.name,
+                        text = displayMedicineText(datum.name),
                         style = MlxType.Meta.copy(fontWeight = FontWeight.SemiBold),
                         color = Mlx.Text900,
                         maxLines = 1,
@@ -123,7 +124,7 @@ fun MostPrescribedBarChart(
                     )
                     if (datum.manufacturer.isNotBlank()) {
                         Text(
-                            text = datum.manufacturer,
+                            text = displayMedicineText(datum.manufacturer),
                             style = MlxType.MicroPill,
                             color = Mlx.Text400,
                             maxLines = 1,
@@ -256,7 +257,7 @@ fun ShareOfVoiceDonut(
                             .background(colors[index], RoundedCornerShape(2.dp)),
                     )
                     Text(
-                        text = datum.name,
+                        text = displayMedicineText(datum.name),
                         style = MlxType.Meta,
                         color = Mlx.Text600,
                         maxLines = 1,

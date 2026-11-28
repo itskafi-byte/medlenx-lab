@@ -46,15 +46,13 @@ fun AuditFeedCard(doctor: String, time: String, medicines: List<AuditMedicineChi
                 Text("Saved", modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall, color = Mlx.Ok600)
             }
+            if (showChevron) EnterpriseStatusPill("${medicines.size} Meds", androidx.compose.ui.graphics.Color(0xFFF1F5F9), androidx.compose.ui.graphics.Color(0xFF475569))
             if (showChevron) Icon(Icons.Filled.ChevronRight, contentDescription = "Inspect prescription")
         }
         if (medicines.isEmpty()) Text("No medicines recorded", style = MlxType.Meta, color = Mlx.Text500)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             medicines.forEachIndexed { index, medicine ->
-                Surface(shape = CircleShape, color = if (medicine.isOwnBrand) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
-                    Text(medicine.label, modifier = Modifier.then(if (onMedicine != null) Modifier.clickable { onMedicine(index) } else Modifier).padding(horizontal = 8.dp, vertical = 4.dp), style = MlxType.MicroPill,
-                        color = if (medicine.isOwnBrand) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                MedicineChip(medicine.label, medicine.isOwnBrand, onClick = onMedicine?.let { callback -> { callback(index) } })
             }
         }
         if (!attribution.isNullOrBlank()) {
