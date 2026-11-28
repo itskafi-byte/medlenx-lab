@@ -1,6 +1,20 @@
 package com.medlenx.lab.ui.screens.asm
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import com.medlenx.lab.data.local.AuditFeedEvent
+import com.medlenx.lab.data.local.PrescriptionEntity
+import com.medlenx.lab.data.local.ScannedMedicineEntity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
@@ -59,8 +73,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** All widgets and exports derive from the same tenant/manager/roster-scoped snapshot. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel) {
+fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel, onInspect: (String) -> Unit) {
     val session by vm.membership.collectAsState()
     val company = vm.verifiedCompany()
     if (company == null || session == null || analytics.verifiedTeamCompany() != company) { Text("Verified supervisor membership required."); return }
@@ -111,6 +126,62 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
     val leaders = month.filter { it.prescription.doctorName.isNotBlank() }
         .groupBy { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
         .values.sortedByDescending { it.count() }
+    var selectedRx by remember(company) { mutableStateOf<PrescriptionEntity?>(null) }
+    var selectedMedicine by remember(company) { mutableStateOf<ScannedMedicineEntity?>(null) }
+    var doctorGroup by remember(company) { mutableStateOf<List<AuditFeedEvent>?>(null) }
+    var brandKey by remember(company) { mutableStateOf<String?>(null) }
+    var companyKey by remember(company) { mutableStateOf<String?>(null) }
+    var otherCompanies by remember(company) { mutableStateOf<List<String>?>(null) }
+    otherCompanies?.let { names -> ModalBottomSheet(onDismissRequest = { otherCompanies = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            Text("Other Companies", style = MaterialTheme.typography.titleLarge)
+            names.forEach { name -> Text(name + "  ›", Modifier.fillMaxWidth().clickable { otherCompanies = null; companyKey = name }.padding(vertical = 8.dp)) }
+        }
+    } }
+    selectedRx?.takeIf { rx -> events.any { it.prescription.id == rx.id } }?.let { rx ->
+        AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selectedRx = null }, onInspect = onInspect)
+    }
+    selectedMedicine?.let { med -> MedexQuickInfoSheet(vm, med.medexProductId, med.brandName, med.generic) { selectedMedicine = null } }
+    doctorGroup?.let { chosen ->
+        val group = month.filter { event -> chosen.any { it.prescription.id == event.prescription.id } }
+        if (group.isNotEmpty()) ModalBottomSheet(onDismissRequest = { doctorGroup = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(joinMeta(group.first().prescription.doctorName, group.first().prescription.doctorSpecialty), style = MaterialTheme.typography.titleLarge)
+                val withMeds = group.filter { it.medicines.isNotEmpty() }
+                val avg = if (withMeds.isEmpty() || ownCompany.isBlank()) "Unavailable" else String.format(java.util.Locale.US, "%.1f%%", withMeds.map { e -> e.medicines.count { isOwn(it.companyName) }.toDouble() / e.medicines.size }.average() * 100)
+                Text("${group.size} prescriptions · Average own share: $avg")
+                val topBrands = group.flatMap { it.medicines }.map { it.brandName }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(5)
+                Text("Top brands: " + topBrands.joinToString { "${it.key} (${it.value})" }.ifBlank { "None recorded" })
+                group.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { doctorGroup = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+            }
+        }
+    }
+    brandKey?.let { key ->
+        val matching = month.filter { e -> e.medicines.any { it.brandName == key } }
+        ModalBottomSheet(onDismissRequest = { brandKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(key, style = MaterialTheme.typography.titleLarge)
+                matching.firstOrNull()?.medicines?.firstOrNull { it.brandName == key }?.let { med ->
+                    Text(joinMeta(med.generic, med.companyName, med.dosageForm, med.strength))
+                    TextButton(onClick = { selectedMedicine = med }) { Text("View MedEx catalogue") }
+                }
+                Text("${matching.size} prescriptions in the last 30 days")
+                matching.forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { brandKey = null; selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+            }
+        }
+    }
+    companyKey?.let { key ->
+        val matches = month.flatMap { e -> e.medicines.filter { it.companyName == key }.map { e.prescription.id to it.brandName } }
+        val total = items.count { !it.companyName.isNullOrBlank() }
+        ModalBottomSheet(onDismissRequest = { companyKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(key, style = MaterialTheme.typography.titleLarge)
+                matches.groupBy { it.second.ifBlank { "Unidentified medicine" } }.entries.sortedByDescending { it.value.size }.forEach { entry ->
+                    Text("${entry.key}: ${entry.value.map { it.first }.distinct().size} prescriptions · ${if (total > 0) entry.value.size * 100 / total else 0}% of identified-company medicines")
+                }
+            }
+        }
+    }
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val scopeName = if (selected.isBlank()) "All My MPOs" else team.firstOrNull { it.uid == selected }?.displayName ?: "Unavailable MPO"
     val exportRows = month.flatMap { e ->
@@ -141,7 +212,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
             item { FilterChip(selected = selected.isBlank(), onClick = { selected = "" }, label = { Text("All My MPOs", maxLines = 1) }) }
             items(team, key = { it.uid }) { person ->
                 FilterChip(selected = selected == person.uid, onClick = { selected = person.uid }, modifier = Modifier.widthIn(max = 220.dp),
-                    label = { Text("${person.displayName} · ${person.territory}", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    label = { Text(joinMeta(person.displayName, person.territory), maxLines = 1, overflow = TextOverflow.Ellipsis) })
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -162,7 +233,9 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
         MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
             Text("Most Prescribed Medicines", style = MaterialTheme.typography.titleMedium)
             if (brands.isEmpty()) Text("No prescription data in the last 30 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
-            else MostPrescribedBarChart(bar.toBarData())
+            else {
+                MostPrescribedBarChart(bar.toBarData(), onBarClick = { brandKey = it })
+            }
         } }
         MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
             Text("Share of Voice", style = MaterialTheme.typography.titleMedium)
@@ -170,29 +243,37 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel)
                 Text("No Share of Voice data in the last 30 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 val (caption, value) = shares.centreSoV(ownCompany)
-                ShareOfVoiceDonut(shares.toDonutData(), caption, value, ownCompany = ownCompany)
+                ShareOfVoiceDonut(shares.toDonutData(), caption, value, ownCompany = ownCompany, onSliceClick = { slice ->
+                    if (slice.isOthers) otherCompanies = slice.members else companyKey = slice.name
+                })
             }
         } }
         MlxCard { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Doctor Leaderboard", style = MaterialTheme.typography.titleMedium)
             Text("Grouped by doctor name and specialty; matching names may be combined.", style = MaterialTheme.typography.bodySmall)
             if (leaders.isEmpty()) Text("No doctor activity in this period.")
-            leaders.take(20).forEach { group ->
+            leaders.take(20).forEachIndexed { index, group ->
                 val sample = group.first().prescription
                 val withItems = group.filter { it.medicines.isNotEmpty() }
                 val ownAverage = if (withItems.isEmpty() || ownCompany.isBlank()) null else
                     withItems.map { rx -> rx.medicines.count { isOwn(it.companyName) }.toDouble() / rx.medicines.count() }.average() * 100
-                Text("${sample.doctorName} · ${sample.doctorSpecialty} · ${group.count()} Rx · " +
-                    (ownAverage?.let { "Avg own share ${String.format(java.util.Locale.US, "%.1f", it)}%" } ?: "Share unavailable"))
+                Row(Modifier.fillMaxWidth().clickable { doctorGroup = group }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(36.dp).background(when (index) { 0 -> Color(0xFFFEF3C7); 1 -> Color(0xFFE2E8F0); 2 -> Color(0xFFFED7AA); else -> Color(0xFFF1F5F9) }, CircleShape), contentAlignment = Alignment.Center) {
+                        Text("#${index + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(sample.doctorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (sample.doctorSpecialty.isNotBlank()) Text(sample.doctorSpecialty, style = MaterialTheme.typography.bodySmall)
+                        androidx.compose.material3.LinearProgressIndicator(progress = { ((ownAverage ?: 0.0) / 100).toFloat() }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
+                    Text("${group.size} Rx\n${ownAverage?.let { String.format(java.util.Locale.US, "%.1f%% Own", it) } ?: "Share unavailable"}  ›", style = MaterialTheme.typography.labelSmall)
+                }
+                HorizontalDivider()
             }
         } }
         Text("Recent Prescriptions", style = MaterialTheme.typography.titleMedium)
         if (events.isEmpty()) EnterpriseEmpty("No Recent Prescriptions", "Synced prescriptions from your team will appear here.", Icons.Filled.Description)
-        events.take(20).forEach { event -> MlxCard { Column(Modifier.padding(4.dp)) {
-            val rx = event.prescription
-            Text("${rx.doctorName} · ${rx.doctorSpecialty}")
-            Text("${rx.creatorName} · ${rx.territory} · ${Instant.ofEpochMilli(rx.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()}")
-        } } }
+        events.take(20).forEach { event -> SupervisorRxCard(event.prescription, event.medicines, onClick = { selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
         Text("Team data reflects synced results; older scans may lack capture metadata. CSV includes the last 30 days.", style = MaterialTheme.typography.bodySmall)
     }
 }

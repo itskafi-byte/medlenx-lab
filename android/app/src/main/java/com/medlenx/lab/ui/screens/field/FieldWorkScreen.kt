@@ -1,5 +1,7 @@
 package com.medlenx.lab.ui.screens.field
 
+import com.medlenx.lab.ui.screens.asm.joinMeta
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
@@ -86,8 +88,8 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
                 if (todayCalls.none { it.session == chamber }) EnterpriseEmpty("No ${if (chamber == "MORNING") "Morning" else "Evening"} Chamber Calls Logged", "Tap Log Doctor Call to record visits, brands and samples.", Icons.Filled.Person)
                 todayCalls.filter { it.session == chamber }.forEach { call ->
                     EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                        Text("${call.doctorName} · ${call.specialty}")
-                        Text("${java.time.Instant.ofEpochMilli(call.visitedAt).atZone(ZoneId.systemDefault()).format(time)} · ${call.syncStatus}")
+                        Text(joinMeta(call.doctorName, call.specialty))
+                        Text(joinMeta(java.time.Instant.ofEpochMilli(call.visitedAt).atZone(ZoneId.systemDefault()).format(time), call.syncStatus))
                     } }
                 }
             }
@@ -106,8 +108,8 @@ fun FieldWorkScreen(vm: FieldWorkViewModel) {
                 } }
                 if (todayPharmacies.isEmpty()) EnterpriseEmpty("No Pharmacy Visits Yet", "Tap Log Pharmacy Visit to record today's visits.", Icons.Filled.LocalPharmacy)
                 todayPharmacies.forEach { visit -> EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                    Text("${visit.pharmacyName} · ${visit.stockStatus.replace('_', ' ')}")
-                    Text("BDT ${String.format(java.util.Locale.US, "%.2f", visit.orderAmountBdt)} · ${visit.syncStatus}")
+                    Text(joinMeta(visit.pharmacyName, visit.stockStatus.replace('_', ' ')))
+                    Text(joinMeta("BDT ${String.format(java.util.Locale.US, "%.2f", visit.orderAmountBdt)}", visit.syncStatus))
                 } } }
             }
             else -> DcrSubmissionCard(vm, day, morning, evening, todayPharmacies.count(), scans,

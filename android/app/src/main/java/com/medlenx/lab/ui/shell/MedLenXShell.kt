@@ -156,6 +156,7 @@ fun MedLenXShell(
     val asmVm: AsmDashboardViewModel = viewModel(factory = AsmDashboardViewModelFactory(context.applicationContext as Application))
     val asmOpsVm: AsmOpsViewModel = viewModel(factory = AsmOpsViewModelFactory(context.applicationContext as Application))
     val detailVm: MpoDetailViewModel = viewModel(factory = MpoDetailViewModelFactory(context.applicationContext as Application))
+    var detailTab by remember { mutableStateOf(0) }
     var opsTab by remember { mutableStateOf(0) }
     var opsMpo by remember { mutableStateOf("") }
     val fieldVm: FieldWorkViewModel = viewModel(factory = FieldWorkViewModelFactory(context.applicationContext as Application))
@@ -339,7 +340,7 @@ fun MedLenXShell(
                                     recentRows = analyticsVm.recentPrescriptions.toRecentRxRows(scanVm.currentUid, scanVm.officerProfile?.fullName, settingsVm.avatarUri, settingsVm.avatarId),
                                     onSelectPrescription = analyticsVm::showBreakdown,
                                 )
-                                Destination.Analytics -> if (isAsm) AsmAnalyticsScreen(asmVm, analyticsVm) else AnalyticsScreen(
+                                Destination.Analytics -> if (isAsm) AsmAnalyticsScreen(asmVm, analyticsVm, onInspect = { detailTab = 0; navController.navigate(Destination.MpoDetail(it).route) }) else AnalyticsScreen(
                                     vm = analyticsVm,
                                     currentUid = scanVm.currentUid,
                                     officerName = scanVm.officerProfile?.fullName,
@@ -470,8 +471,11 @@ fun MedLenXShell(
                                     },
                                 )
                                 Destination.AsmDashboard -> if (isAsm) AsmDashboardScreen(asmVm,
-                                    onInspect = { navController.navigate(Destination.MpoDetail(it).route) },
-                                    onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) })
+                                    onInspect = { detailTab = 0; navController.navigate(Destination.MpoDetail(it).route) },
+                                    onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) },
+                                    onAnalytics = { navController.navigate(Destination.Analytics.route) },
+                                    onTargets = { opsMpo = ""; opsTab = 0; navController.navigate(Destination.AsmOps.route) },
+                                    onInspectDcr = { detailTab = 1; navController.navigate(Destination.MpoDetail(it).route) })
                                 Destination.AsmOps -> if (isAsm) AsmOperationsScreen(asmVm, asmOpsVm, opsTab, opsMpo)
                                 Destination.FieldWork -> if (!isAsm) FieldWorkScreen(vm = fieldVm)
                                 Destination.Settings -> SettingsScreen(
@@ -504,7 +508,7 @@ fun MedLenXShell(
                 }
 
                 composable("mpo-detail/{mpoUid}") { entry ->
-                    if (isAsm) MpoDetailScreen(asmVm, detailVm, entry.arguments?.getString("mpoUid").orEmpty(),
+                    if (isAsm) MpoDetailScreen(asmVm, detailVm, entry.arguments?.getString("mpoUid").orEmpty(), initialTab = detailTab,
                         onTargets = { opsMpo = it; opsTab = 0; navController.navigate(Destination.AsmOps.route) },
                         onCoTravel = { opsMpo = it; opsTab = 1; navController.navigate(Destination.AsmOps.route) },
                         onBack = { navController.popBackStack() })

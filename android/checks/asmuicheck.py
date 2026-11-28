@@ -7,7 +7,7 @@ dashboard = (root/'ui/screens/asm/AsmDashboardScreen.kt').read_text()
 detail = (root/'ui/screens/asm/MpoDetailViewModel.kt').read_text()
 ops = (root/'ui/screens/asm/AsmOpsViewModel.kt').read_text()
 analytics = (root/'ui/screens/asm/AsmAnalyticsScreen.kt').read_text()
-for needle in ('AsmDashboardScreen(asmVm', 'MpoDetailScreen(asmVm', 'AsmOperationsScreen(asmVm', 'if (isAsm) AsmAnalyticsScreen(asmVm, analyticsVm)'):
+for needle in ('AsmDashboardScreen(asmVm', 'MpoDetailScreen(asmVm', 'AsmOperationsScreen(asmVm', 'if (isAsm) AsmAnalyticsScreen(asmVm, analyticsVm,'):
     assert needle in shell, needle
 for needle in ('creatorUid in ids', 'TeamFeedRepository.observe', 'state.scans.filter', 'vm.refresh()', 'onInspect(mpo.uid)', 'onCoTravel(mpo.uid)'):
     assert needle in dashboard, needle

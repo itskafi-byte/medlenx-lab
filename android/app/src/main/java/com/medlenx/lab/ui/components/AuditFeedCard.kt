@@ -1,6 +1,10 @@
 package com.medlenx.lab.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,7 +32,7 @@ data class AuditMedicineChip(val label: String, val isOwnBrand: Boolean = false)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuditFeedCard(doctor: String, time: String, medicines: List<AuditMedicineChip>, modifier: Modifier = Modifier,
-    attribution: String? = null, officerAvatarId: String? = null, fallbackName: String? = null) {
+    attribution: String? = null, officerAvatarId: String? = null, fallbackName: String? = null, onMedicine: ((Int) -> Unit)? = null, showChevron: Boolean = false) {
     Column(modifier.fillMaxWidth().background(Mlx.Surface, MlxShape.Medium)
         .border(1.dp, Mlx.Brand200, MlxShape.Medium).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -42,12 +46,13 @@ fun AuditFeedCard(doctor: String, time: String, medicines: List<AuditMedicineChi
                 Text("Saved", modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall, color = Mlx.Ok600)
             }
+            if (showChevron) Icon(Icons.Filled.ChevronRight, contentDescription = "Inspect prescription")
         }
         if (medicines.isEmpty()) Text("No medicines recorded", style = MlxType.Meta, color = Mlx.Text500)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            medicines.forEach { medicine ->
+            medicines.forEachIndexed { index, medicine ->
                 Surface(shape = CircleShape, color = if (medicine.isOwnBrand) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
-                    Text(medicine.label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MlxType.MicroPill,
+                    Text(medicine.label, modifier = Modifier.then(if (onMedicine != null) Modifier.clickable { onMedicine(index) } else Modifier).padding(horizontal = 8.dp, vertical = 4.dp), style = MlxType.MicroPill,
                         color = if (medicine.isOwnBrand) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

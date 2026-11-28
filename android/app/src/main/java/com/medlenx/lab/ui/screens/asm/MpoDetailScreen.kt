@@ -55,7 +55,7 @@ import java.time.ZoneId
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpoUid: String,
-                    onTargets: (String) -> Unit, onCoTravel: (String) -> Unit, onBack: () -> Unit) {
+                    onTargets: (String) -> Unit, onCoTravel: (String) -> Unit, onBack: () -> Unit, initialTab: Int = 0) {
     val session by vm.membership.collectAsState()
     val company = vm.verifiedCompany()
     if (company == null || session == null) { Column(Modifier.padding(16.dp)) { TextButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null); Text(" Back to Team") }; Text("Verified supervisor membership required.") }; return }
@@ -73,7 +73,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
     val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val target = targets.firstOrNull { it.month == month.toString() }
     val rxMonth = scans.count { it.createdAt >= from && (it.duplicateOf == null || it.duplicateApproved) }
-    var tab by remember(mpoUid) { mutableStateOf(0) }
+    var tab by remember(mpoUid) { mutableStateOf(initialTab) }
     var selected by remember(mpoUid) { mutableStateOf<PrescriptionEntity?>(null) }
     var meds by remember { mutableStateOf<List<ScannedMedicineEntity>>(emptyList()) }
     var ownCompany by remember(uid) { mutableStateOf("") }
@@ -83,14 +83,10 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
         ownCompany = if (resolved.confirmed) vm.graph.database.manufacturerAliasDao().canonicalFor(resolved.name) ?: resolved.name else ""
     }
     LaunchedEffect(selected?.id) { meds = selected?.let { vm.graph.database.prescriptionDao().medicinesFor(uid, it.id) }.orEmpty() }
-    selected?.let { rx ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text("${rx.doctorName} · Medicines") }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                meds.forEach { med -> Text("${med.brandName} · ${med.generic} · ${med.companyName.orEmpty()} · ${com.medlenx.lab.data.repo.RxAudit.confidencePercentOf(med.confidenceScore)}%\n" + if (ownCompany.isBlank() || med.companyName.isNullOrBlank()) "Own/competitor: unavailable" else if (com.medlenx.lab.data.repo.MedicineMatcher.sameCompany(med.companyName, ownCompany)) "Own (company match)" else "Competitor (company match)") }
-                if (meds.isEmpty()) Text("No medicines available.")
-            }
-        }, confirmButton = { TextButton(onClick = { selected = null }) { Text("Close") } })
-    }
+    selected?.let { rx -> AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selected = null }, onInspect = { selected = null }) }
+    var quickMed by remember { mutableStateOf<ScannedMedicineEntity?>(null) }
+    quickMed?.let { med -> MedexQuickInfoSheet(vm, med.medexProductId, med.brandName, med.generic) { quickMed = null } }
+    val auditEvents by remember(company, mpoUid) { vm.graph.database.prescriptionDao().observeScopedTeamAudits(uid, company, mpoUid) }.collectAsState(initial = emptyList())
     val today = LocalDate.now()
     val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
     val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -107,7 +103,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
                 OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, size = 44.dp)
                 Column(Modifier.weight(1f)) {
                     Text(mpo.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${mpo.employeeId} · ${mpo.territory} · ${mpo.district}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(joinMeta(mpo.employeeId, mpo.territory, mpo.district), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 EnterpriseStatusPill(status, if (status == "DCR Sent") Color(0xFFDBEAFE) else if (status == "Active Today") Color(0xFFDCFCE7) else Color(0xFFF1F5F9), Color(0xFF334155))
             }
@@ -125,37 +121,60 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
         when (tab) {
             0 -> {
                 if (scans.isEmpty()) EnterpriseEmpty("No Prescriptions Yet", "Synced prescriptions submitted by this MPO will appear here.", Icons.Filled.Description)
-                scans.forEach { rx -> EnterpriseCard(Modifier.fillMaxWidth().clickable { selected = rx }) { Column(Modifier.padding(12.dp)) {
-                Text("${rx.doctorName} · ${rx.doctorSpecialty}")
-                Text("${Instant.ofEpochMilli(rx.createdAt).atZone(zone).toLocalDate()} · ${rx.territory}")
-                Text("Geofence: ${rx.territoryVerdict.replace('_', ' ')} · Tap for medicines", style = MaterialTheme.typography.bodySmall)
-            } } }
+                scans.forEach { rx ->
+                    val rxMeds = auditEvents.firstOrNull { it.prescription.id == rx.id }?.medicines.orEmpty()
+                    SupervisorRxCard(rx, rxMeds, onClick = { selected = rx }, onMedicine = { quickMed = it })
+                }
             }
             1 -> {
                 if (reports.isEmpty() && calls.isEmpty()) EnterpriseEmpty("No Reports or Calls Yet", "Synced reports and calls will appear here.", Icons.Filled.Assignment)
                 reviewVm.message?.let { Text(it) }
                 reports.forEach { report ->
+                    var expanded by remember(report.id) { mutableStateOf(false) }
                     var feedback by remember(report.id) { mutableStateOf(report.asmFeedback) }
                     EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${report.reportDate} · ${report.status} · ${report.syncStatus}")
-                        Text("Calls ${report.morningDoctorCalls} / ${report.eveningDoctorCalls} · Pharmacies ${report.pharmacyVisitsCount} · Rx ${report.rxScannedCount}")
-                        Text("Market feedback: ${report.marketFeedback}")
-                        if (report.status == "SUBMITTED" && report.syncStatus == "UPLOADED") {
-                            OutlinedTextField(feedback, { feedback = it }, label = { Text("Coaching feedback") }, modifier = Modifier.fillMaxWidth())
-                            PrimaryAction(onClick = { reviewVm.review(report, feedback) }, enabled = !reviewVm.busy) { Text("Review & Add Coaching Feedback") }
-                        } else if (report.asmFeedback.isNotBlank()) Text("Coaching: ${report.asmFeedback}")
+                        Text(joinMeta(report.reportDate, report.status, report.syncStatus) + "  ›", Modifier.fillMaxWidth().clickable { expanded = !expanded }, fontWeight = FontWeight.Bold)
+                        if (expanded) {
+                            Text("Calls ${report.morningDoctorCalls} / ${report.eveningDoctorCalls} · Pharmacies ${report.pharmacyVisitsCount} · Rx ${report.rxScannedCount}")
+                            Text("Orders: BDT ${report.ordersBookedBdt}")
+                            if (report.marketFeedback.isNotBlank()) Text("Market feedback: ${report.marketFeedback}")
+                            if (report.status == "SUBMITTED" && report.syncStatus == "UPLOADED") {
+                                OutlinedTextField(feedback, { feedback = it }, label = { Text("Coaching feedback") }, modifier = Modifier.fillMaxWidth())
+                                PrimaryAction(onClick = { reviewVm.review(report, feedback) }, enabled = !reviewVm.busy) { Text("Review & Add Coaching Feedback") }
+                            } else if (report.asmFeedback.isNotBlank()) Text("Coaching: ${report.asmFeedback}")
+                        }
                     } }
                 }
                 Text("Doctor calls", style = MaterialTheme.typography.titleMedium)
-                calls.forEach { call -> Text("${Instant.ofEpochMilli(call.visitedAt).atZone(zone).toLocalDate()} · ${call.session} · ${call.doctorName} · ${call.specialty}") }
+                calls.forEach { call ->
+                    var expanded by remember(call.id) { mutableStateOf(false) }
+                    EnterpriseCard(Modifier.fillMaxWidth().clickable { expanded = !expanded }) { Column(Modifier.padding(12.dp)) {
+                        Text(joinMeta(call.doctorName, call.specialty) + "  ›", fontWeight = FontWeight.Bold)
+                        Text(joinMeta(Instant.ofEpochMilli(call.visitedAt).atZone(zone).toLocalDate().toString(), call.session), style = MaterialTheme.typography.bodySmall)
+                        if (expanded) {
+                            Text("Brands: ${call.detailedBrands.ifBlank { "Not recorded" }}")
+                            Text("Samples: ${call.samplesDistributed.ifBlank { "Not recorded" }}")
+                            Text("Competitor notes: ${call.competitorNotes.ifBlank { "Not recorded" }}")
+                            Text(if (call.literatureLeft) "Literature left" else "No literature recorded")
+                        }
+                    } }
+                }
             }
             2 -> {
                 if (pharmacies.isEmpty()) EnterpriseEmpty("No Pharmacy Visits Yet", "Synced pharmacy visits will appear here.", Icons.Filled.LocalPharmacy)
-                pharmacies.forEach { p -> EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text("${p.pharmacyName} · ${p.stockStatus.replace('_', ' ')}")
-                Text("Out of stock: ${p.outOfStockBrands} · Competitor: ${p.fastMovingCompetitor}")
-                Text("Order BDT ${String.format(java.util.Locale.US, "%.2f", p.orderAmountBdt)} · ${p.notes}")
-            } } }
+                pharmacies.forEach { p ->
+                    var expanded by remember(p.id) { mutableStateOf(false) }
+                    EnterpriseCard(Modifier.fillMaxWidth().clickable { expanded = !expanded }) { Column(Modifier.padding(12.dp)) {
+                        Text(joinMeta(p.pharmacyName, p.stockStatus.replace('_', ' ')) + "  ›", fontWeight = FontWeight.Bold)
+                        Text(joinMeta(p.territory, p.district), style = MaterialTheme.typography.bodySmall)
+                        if (expanded) {
+                            Text("Out of stock: ${p.outOfStockBrands.ifBlank { "None recorded" }}")
+                            Text("Competitor: ${p.fastMovingCompetitor.ifBlank { "Not recorded" }}")
+                            Text("Order BDT ${String.format(java.util.Locale.US, "%.2f", p.orderAmountBdt)}")
+                            if (p.notes.isNotBlank()) Text(p.notes)
+                        }
+                    } }
+                }
             }
             else -> {
                 if (targets.isEmpty() && coaching.isEmpty()) EnterpriseEmpty("No Targets or Coaching Yet", "Allocations and joint fieldwork will appear here.", Icons.Filled.TrackChanges)

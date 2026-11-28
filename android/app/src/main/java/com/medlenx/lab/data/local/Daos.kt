@@ -40,6 +40,12 @@ interface DoctorDao {
 
 @Dao
 interface MedexDao {
+    @Query("SELECT * FROM medex_products WHERE id = :id LIMIT 1")
+    suspend fun byId(id: String): MedexEntity?
+
+    @Query("SELECT * FROM medex_products WHERE generic = :generic COLLATE NOCASE LIMIT 10")
+    suspend fun byGenericExact(generic: String): List<MedexEntity>
+
     @Query("SELECT COUNT(DISTINCT generic) FROM medex_products")
     fun observeGenericCount(): Flow<Int>
 

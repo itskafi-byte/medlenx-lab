@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.medlenx.lab.data.sync.TeamFeedState
 import com.medlenx.lab.data.sync.TeamScan
+import com.medlenx.lab.data.sync.TeamMedicine
+import com.medlenx.lab.ui.screens.asm.joinMeta
 import com.medlenx.lab.data.repo.RxAudit
 import com.medlenx.lab.ui.components.AuditMedicineChip
 import com.medlenx.lab.ui.components.AuditFeedCard
@@ -30,7 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import android.text.format.DateUtils
 
 @Composable
-fun TeamFeed(feed: StateFlow<TeamFeedState>) {
+fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = null, onMedicine: ((TeamMedicine) -> Unit)? = null) {
     val state by feed.collectAsState()
     var selected by remember { mutableStateOf<TeamScan?>(null) }
     selected?.let { scan ->
@@ -39,10 +41,10 @@ fun TeamFeed(feed: StateFlow<TeamFeedState>) {
             title = { Text("Prescription audit") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${scan.doctor} · ${scan.specialty}")
-                    Text("${scan.officer} · ${scan.territory}")
+                    Text(joinMeta(scan.doctor, scan.specialty))
+                    Text(joinMeta(scan.officer, scan.territory))
                     scan.medicines.forEach { med ->
-                        Text("${med.brand} · ${med.generic} · ${med.company} · ${RxAudit.confidencePercentOf(med.confidence)}%")
+                        Text(joinMeta(med.brand, med.generic, med.company, "${RxAudit.confidencePercentOf(med.confidence)}%"))
                     }
                 }
             },
@@ -64,7 +66,9 @@ fun TeamFeed(feed: StateFlow<TeamFeedState>) {
                     attribution = "Scanned by ${scan.officer.ifBlank { "Officer (name unavailable)" }}",
                     officerAvatarId = scan.avatarId,
                     fallbackName = scan.officer.takeIf { scan.avatarResolved && scan.createdByUid.isNotBlank() && it.isNotBlank() },
-                    modifier = Modifier.fillMaxWidth().clickable { selected = scan },
+                    modifier = Modifier.fillMaxWidth().clickable { if (onScan != null) onScan(scan) else selected = scan },
+                    onMedicine = onMedicine?.let { callback -> { index -> callback(scan.medicines[index]) } },
+                    showChevron = onScan != null,
                 )
             }
         }

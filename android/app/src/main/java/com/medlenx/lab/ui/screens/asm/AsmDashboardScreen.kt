@@ -1,6 +1,17 @@
 package com.medlenx.lab.ui.screens.asm
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import android.widget.Toast
+import com.medlenx.lab.data.local.PrescriptionEntity
+import com.medlenx.lab.data.sync.TeamMedicine
+import com.medlenx.lab.data.repo.MedicineMatcher
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -57,8 +68,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, onCoTravel: (String) -> Unit) {
+fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, onCoTravel: (String) -> Unit, onAnalytics: () -> Unit, onTargets: () -> Unit, onInspectDcr: (String) -> Unit) {
     val session by vm.membership.collectAsState()
     val company = vm.verifiedCompany()
     if (company == null || session == null) { Text("Waiting for verified supervisor membership."); return }
@@ -100,11 +112,50 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             state.copy(scans = state.scans.filter { it.createdByUid in assigned })
         }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), TeamFeedState())
     }
+    var panel by remember(company) { mutableStateOf("") }
+    var selectedRx by remember(company) { mutableStateOf<PrescriptionEntity?>(null) }
+    var liveRx by remember(company) { mutableStateOf<com.medlenx.lab.data.sync.TeamScan?>(null) }
+    var quickDrug by remember(company) { mutableStateOf<TeamMedicine?>(null) }
+    var ownCompany by remember(company) { mutableStateOf("") }
+    LaunchedEffect(company, uid) {
+        val own = MedicineMatcher.resolveOwnCompany(vm.graph.profileDao.current(uid)?.company)
+        ownCompany = if (own.confirmed) vm.graph.database.manufacturerAliasDao().canonicalFor(own.name) ?: own.name else ""
+    }
+    selectedRx?.takeIf { rx -> scans.any { it.id == rx.id } }?.let { rx -> AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selectedRx = null }, onInspect = onInspect) }
+    liveRx?.takeIf { live -> live.createdByUid in ids }?.let { scan -> AsmLivePrescriptionSheet(vm, scan, onDismiss = { liveRx = null }, onInspect = onInspect) }
+    quickDrug?.let { med -> MedexQuickInfoSheet(vm, null, med.brand, med.generic) { quickDrug = null } }
+    if (panel.isNotBlank()) ModalBottomSheet(onDismissRequest = { panel = "" }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(when (panel) { "active" -> "Active MPOs Today"; "dcr" -> "Today's DCR Status"; "stock" -> "Today's Stock-Out Alerts"; else -> "Location & Territory Alerts" }, style = MaterialTheme.typography.titleLarge)
+            when (panel) {
+                "active", "dcr" -> {
+                    if (team.isEmpty()) Text("No assigned MPOs.")
+                    team.forEach { mpo ->
+                        val report = reports.firstOrNull { it.userId == mpo.uid && it.reportDate == day.toString() }
+                        val activeToday = today.any { it.creatorUid == mpo.uid } || calls.any { it.userId == mpo.uid && it.visitedAt in start until end } || visits.any { it.userId == mpo.uid && it.visitedAt in start until end } || report != null
+                        val label = if (panel == "dcr") when (report?.status) { "SUBMITTED" -> "Submitted"; "REVIEWED" -> "Reviewed"; else -> "Pending" } else if (activeToday) "Active" else "No activity"
+                        val dcrPanel = panel == "dcr"
+                        Text(joinMeta(mpo.displayName, mpo.territory, label) + "  ›", Modifier.fillMaxWidth().clickable { panel = ""; if (dcrPanel) onInspectDcr(mpo.uid) else onInspect(mpo.uid) }.padding(vertical = 8.dp))
+                    }
+                }
+                "stock" -> {
+                    val alerts = visits.filter { it.visitedAt in start until end && it.stockStatus == "OUT_OF_STOCK" }
+                    if (alerts.isEmpty()) Text("No stock-out alerts today.")
+                    alerts.forEach { visit -> Text(joinMeta(visit.pharmacyName, visit.outOfStockBrands, team.firstOrNull { it.uid == visit.userId }?.displayName)) }
+                }
+                else -> {
+                    val alerts = today.filter { it.territoryVerdict != "IN_TERRITORY" }
+                    if (alerts.isEmpty()) Text("No location alerts today.")
+                    alerts.forEach { rx -> Text(joinMeta(rx.doctorName, rx.creatorName, rx.territoryVerdict.replace('_', ' ')) + "  ›", Modifier.fillMaxWidth().clickable { panel = ""; selectedRx = rx }.padding(vertical = 8.dp)) }
+                }
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Zone Command", style = MaterialTheme.typography.headlineSmall)
-                Text("${session?.zone.orEmpty()} · ${session?.district.orEmpty()}", style = MaterialTheme.typography.bodySmall,
+                Text(joinMeta(session?.zone, session?.district), style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SecondaryAction(onClick = { vm.refresh(); refreshGeneration++ }) {
@@ -114,16 +165,16 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
         }
         EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("Team Rx", "${today.count()} today · ${scans.count { it.createdAt >= days30 }} / 30d", Modifier.weight(1f))
-                MetricTile("Active MPOs", "$active / ${team.count()}", Modifier.weight(1f))
+                MetricTile("Team Rx  ›", "${today.count()} today · ${scans.count { it.createdAt >= days30 }} / 30d", Modifier.weight(1f).clickable { onAnalytics() })
+                MetricTile("Active MPOs  ›", "$active / ${team.count()}", Modifier.weight(1f).clickable { panel = "active" })
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("Monthly Target", if (monthlyTarget > 0) "${monthScans.count() * 100 / monthlyTarget}%" else "Not set", Modifier.weight(1f))
-                MetricTile("DCRs Today", "$submitted sent · ${team.count() - submitted} pending", Modifier.weight(1f))
+                MetricTile("Monthly Target  ›", if (monthlyTarget > 0) "${monthScans.count() * 100 / monthlyTarget}%" else "Not set", Modifier.weight(1f).clickable { onTargets() })
+                MetricTile("DCRs Today  ›", "$submitted sent · ${team.count() - submitted} pending", Modifier.weight(1f).clickable { panel = "dcr" })
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("Stock-Outs", "${visits.count { it.visitedAt in start until end && it.stockStatus == "OUT_OF_STOCK" }} today", Modifier.weight(1f))
-                MetricTile("Off-Territory", "${today.count { it.territoryVerdict == "OFF_TERRITORY" }} alerts · ${today.count { it.territoryVerdict == "UNKNOWN" }} unknown", Modifier.weight(1f))
+                MetricTile("Stock-Outs  ›", "${visits.count { it.visitedAt in start until end && it.stockStatus == "OUT_OF_STOCK" }} today", Modifier.weight(1f).clickable { panel = "stock" })
+                MetricTile("Off-Territory  ›", "${today.count { it.territoryVerdict == "OFF_TERRITORY" }} alerts · ${today.count { it.territoryVerdict == "UNKNOWN" }} unknown", Modifier.weight(1f).clickable { panel = "territory" })
             }
         } }
         Text("Assigned MPOs", style = MaterialTheme.typography.titleLarge)
@@ -138,11 +189,11 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             val pharmacies = visits.count { it.userId == mpo.uid && it.visitedAt in start until end }
             val status = when { today.any { it.creatorUid == mpo.uid && it.territoryVerdict == "OFF_TERRITORY" } -> "Off-Territory Flag"; dcr?.status in listOf("SUBMITTED", "REVIEWED") -> "DCR Sent"; mineToday > 0 || callsToday.isNotEmpty() || pharmacies > 0 -> "Active Today"; else -> "No Activity" }
             EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.fillMaxWidth().clickable { onInspect(mpo.uid) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     OfficerAvatar(imageUri = null, avatarId = mpo.avatarId, size = 40.dp)
                     Column(Modifier.weight(1f)) {
                         Text(mpo.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${mpo.employeeId} · ${mpo.territory}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(joinMeta(mpo.employeeId, mpo.territory), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     EnterpriseStatusPill(status, when (status) { "DCR Sent" -> Color(0xFFDBEAFE); "Active Today" -> Color(0xFFDCFCE7); "Off-Territory Flag" -> Color(0xFFFEE2E2); else -> Color(0xFFF1F5F9) }, Color(0xFF334155))
                 }
@@ -163,7 +214,10 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
                 }
             } }
         }
-        TeamFeed(feed)
+        TeamFeed(feed, onScan = { live ->
+            val local = scans.firstOrNull { it.scanId == live.id && it.creatorUid == live.createdByUid }
+            if (local != null) selectedRx = local else liveRx = live
+        }, onMedicine = { quickDrug = it })
         val points = scans.mapNotNull { rx ->
             val lat = rx.lat; val lng = rx.lng
             if (lat == null || lng == null || !lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) null
