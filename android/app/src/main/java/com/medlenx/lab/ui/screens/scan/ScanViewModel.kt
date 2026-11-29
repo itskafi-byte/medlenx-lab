@@ -65,7 +65,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 
-data class DashboardBrandKpi(val brand: String, val target: Int, val scans: Int)
+data class DashboardBrandKpi(val brand: String, val target: Double, val scans: Int)
 
 /** Where the capture pipeline currently is. */
 enum class ScanPhase {
@@ -154,6 +154,8 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         private set
     // Null means the Room flows have not emitted yet; empty means no data.
     var monthlyBrandKpis by mutableStateOf<List<DashboardBrandKpi>?>(null)
+        private set
+    var monthlyBrandCounts by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
     var weeklyTopDoctors by mutableStateOf<List<DrillCountRow>?>(null)
         private set
@@ -264,8 +266,9 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         combine(app.graph.profileDao.observeTargets(currentUid),
                             prescriptionDao.observeDashboardBrandScans(currentUid, start, end)) { targets, counts ->
                             val byBrand = counts.associate { it.brand.trim().lowercase(Locale.ROOT) to it.captured }
+                            monthlyBrandCounts = byBrand
                             targets.filter { it.brand.isNotBlank() }.map { target ->
-                                DashboardBrandKpi(target.brand, target.target,
+                                DashboardBrandKpi(target.brand, target.target.toDouble(),
                                     byBrand[target.brand.trim().lowercase(Locale.ROOT)] ?: 0)
                             }.sortedWith(compareByDescending<DashboardBrandKpi> { it.scans }
                                 .thenBy { it.brand.lowercase(Locale.ROOT) }).take(3)
@@ -279,8 +282,11 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     val start = weekStart.atStartOfDay(zone).toInstant().toEpochMilli()
                     val end = weekStart.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
                     weekJob = launch {
-                        prescriptionDao.observeDashboardTopDoctors(currentUid, start, end)
-                            .collect { weeklyTopDoctors = it }
+                        prescriptionDao.observeWeeklyDoctorSnapshots(currentUid, start, end)
+                            .collect { snapshots ->
+                                weeklyTopDoctors = com.medlenx.lab.data.repo.DoctorGrouping.summarize(snapshots.map { it.name to it.specialty })
+                                    .take(3).map { row -> com.medlenx.lab.data.local.DrillCountRow(listOf(row.name, row.specialty).filter { it.isNotBlank() }.joinToString(" · "), row.count) }
+                            }
                     }
                 }
                 // Rebind at local week/month or time-zone boundaries, even without DB writes.
@@ -1262,6 +1268,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 else file?.let { locationRepository.exifFix(it) }
                     ?: locationRepository.lastKnownFix() ?: locationRepository.currentFix()
             if (FirebaseAuth.getInstance().currentUser?.uid != currentUid || state.imageFile != file) return@launch
+            android.util.Log.d("MedLenXGeo", "capture source=${fix?.source ?: "none"} coordinatesPresent=${fix != null}")
             if (fix == null) {
                 if (force) state = state.copy(geo = state.geo.copy(resolutionWarning = "Fresh location unavailable — check permission and GPS, then try again"))
                 return@launch
@@ -1319,6 +1326,8 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             fix = fix ?: geo.lat?.let { lat -> geo.lng?.let { GpsFix(lat, it, geo.pinSource ?: GpsSource.Device) } },
         )
         if (revision != geoRevision || FirebaseAuth.getInstance().currentUser?.uid != currentUid) return
+        val verdictLabel = if (verdict.offTerritory) "OFF_TERRITORY" else if (verdict.reason == "Within assigned territory") "IN_TERRITORY" else "UNKNOWN"
+        android.util.Log.d("MedLenXGeo", "resolvedDistrict=${verdict.gpsDistrict.ifBlank { "unknown" }} verdict=$verdictLabel coordinatesPresent=${geo.lat != null && geo.lng != null}")
         state = state.copy(geo = state.geo.copy(offTerritory = verdict.offTerritory,
             verdictReason = verdict.reason, pinnedDistrict = verdict.gpsDistrict))
     }

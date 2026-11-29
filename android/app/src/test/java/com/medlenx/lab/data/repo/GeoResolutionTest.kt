@@ -1,5 +1,7 @@
 package com.medlenx.lab.data.repo
 
+import com.medlenx.lab.data.model.BdGeo
+import com.medlenx.lab.data.model.GeoPoint
 import com.medlenx.lab.data.model.BdDistrict
 import com.medlenx.lab.data.model.BdLocations
 import org.junit.Assert.assertEquals
@@ -36,5 +38,11 @@ class GeoResolutionTest {
         val result = Geofence.resolveHierarchy("Dhaka", locations, "Narayanganj Territory", emptyList(), listOf("Savarian"))
         assertEquals("", result.upazila)
         assertEquals("", result.territory)
+    }
+    @Test fun narayanganjSadarAssignmentAcceptsDistrictAndTerritoryEvidence() {
+        val geo = BdGeo(districts = mapOf("Narayanganj" to GeoPoint(23.62, 90.50)))
+        val verdict = Geofence.territoryCheck("Narayanganj Sadar", "Narayanganj Territory", "Narayanganj", 23.62, 90.50, geo, locations)
+        assertEquals("Within assigned territory", verdict.reason)
+        assertEquals("Narayanganj", verdict.gpsDistrict)
     }
 }

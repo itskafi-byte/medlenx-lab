@@ -22,7 +22,7 @@ assert '"unassigned"' in selection and 'value.length <= 500' in selection
 assert 'else OwnCompany("", false)' in matcher
 for text in (matcher, analytics, team, (p/'data/repo/AnalyticsMetrics.kt').read_text(), (p/'data/repo/TeamMetrics.kt').read_text()):
     assert 'DEFAULT_OWN_COMPANY' not in text
-assert 'if (ownToken.isBlank()) "" else "%$ownToken%"' in analytics
+assert 'ownCompany.isNotBlank() && CompanyAliases.canonical(name, aliases).equals(ownCompany.trim(), ignoreCase = true)' in analytics
 assert 'if (ownToken.isBlank()) "" else "%$ownToken%"' in team
 assert 'Square Pharmaceuticals PLC' not in analytics
 print('onboardingcheck: gate, cloud safety, account scope and no guessed company PASS (static only)')

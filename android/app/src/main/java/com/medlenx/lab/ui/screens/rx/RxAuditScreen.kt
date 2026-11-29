@@ -105,6 +105,8 @@ fun RxAuditScreen(
     actionsEnabled: Boolean,
     onDelete: () -> Unit,
     onApprove: () -> Unit,
+    approvalSyncPending: Boolean = false,
+    onRetryApprovalSync: () -> Unit = {},
     onPitchCard: (EnrichedMedicine) -> Unit,
     onVerifyAgainstMedex: (EnrichedMedicine) -> Unit,
     onExportCsv: (String) -> Unit,
@@ -181,6 +183,14 @@ fun RxAuditScreen(
 
         if (duplicateOfRxIds.isNotEmpty()) {
             DuplicateFraudNote(duplicateOfRxIds, actionsEnabled, onApprove)
+        }
+
+        if (approvalSyncPending) {
+            MlxCard {
+                StatusPill("Approval sync pending", PillTone.Amber)
+                Text("The approval is saved locally but has not been confirmed by the server. Retry after fixing access or connectivity.", style = MlxType.BodySmall)
+                androidx.compose.material3.TextButton(onClick = onRetryApprovalSync, enabled = actionsEnabled) { Text("Retry Sync") }
+            }
         }
 
         ClinicalStrip(
@@ -304,7 +314,7 @@ private fun DuplicateFraudNote(duplicateOfRxIds: List<String>, actionsEnabled: B
                     text = "Fraud alert: this physical prescription appears to have been " +
                         "scanned before — first captured as " +
                         duplicateOfRxIds.joinToString(", ") { "Rx #$it" } +
-                        ". Excluded from local target credit until overridden. This testing override is not manager approval and does not change cloud records.",
+                        ". Excluded from local target credit until owner-approved. Uploaded approvals are queued for synchronization.",
                     style = MlxType.BodySmall,
                     color = Mlx.DangerDeep,
                 )

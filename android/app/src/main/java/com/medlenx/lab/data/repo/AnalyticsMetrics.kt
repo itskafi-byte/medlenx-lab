@@ -78,15 +78,9 @@ object AnalyticsMetrics {
         )
     }
 
-    /**
-     * Widget A. `market_share_percent` is the brand's share of the *returned
-     * page*, not of all prescribing — `total` is summed over the fetched rows
-     * only, exactly as the Python does. The caller's `limit` therefore decides the
-     * percentages as well as the bar count: the web's dashboard fetches eight
-     * (`index.html:2497`), so the app does too.
-     */
-    fun mostPrescribed(rows: List<MostPrescribedRow>): List<MostPrescribed> {
-        val total = rows.sumOf { it.captureCount }.takeIf { it != 0 } ?: 1
+    /** Widget A uses all identified-company mentions as the denominator, not just the top page. */
+    fun mostPrescribed(rows: List<MostPrescribedRow>, identifiedTotal: Int = rows.sumOf { it.captureCount }): List<MostPrescribed> {
+        val total = identifiedTotal.takeIf { it > 0 } ?: 1
         return rows.map { r ->
             MostPrescribed(
                 brandName = r.brandName,
@@ -103,8 +97,9 @@ object AnalyticsMetrics {
      * bucket carrying up to 40 member names.
      */
     fun companyShare(rows: List<CompanyShareRow>, minPercent: Double = 3.0): List<CompanySlice> {
-        val total = rows.sumOf { it.count }.takeIf { it != 0 } ?: 1
-        val slices = rows.mapNotNull { r ->
+        val identified = rows.filter { it.companyName.isNotBlank() && !it.companyName.contains("unknown", ignoreCase = true) && !it.companyName.contains("live search failed", ignoreCase = true) }
+        val total = identified.sumOf { it.count }.takeIf { it != 0 } ?: 1
+        val slices = identified.mapNotNull { r ->
             val name = r.companyName
             if (name.isBlank() || name.lowercase().contains("unknown")) return@mapNotNull null
             CompanySlice(
@@ -275,6 +270,8 @@ data class DoctorLeader(
     val ourSharePct: Float? = null,
     val topCompetitorSharePct: Float? = null,
     val otherSharePct: Float? = null,
+    val doctorIds: List<Long> = emptyList(),
+    val groupKey: String = "",
 )
 
 data class DoctorLeaderboard(

@@ -73,7 +73,7 @@ Traditional XML layouts [separate markup files that describe Android screen stru
 | `PrescriptionImageViewer` [zoomable prescription preview] | Shows the entire image before extraction; the old line selector is not used by the active scan path. |
 | `PrescriptionImageViewer` [the photo viewing component] | Displays the image with zoom [magnification] and a full-screen viewing option. |
 | `Verification` and `MedicineCard` [the editable review components] | Let the officer inspect and correct doctor, medicine and location details before the local save. |
-| `RxAuditScreen` [the detailed prescription review screen] | Presents recorded medicines and audit information, with local duplicate approval and local deletion actions. |
+| `RxAuditScreen` [the detailed prescription review screen] | Presents recorded medicines and audit information, with owner duplicate approval and local deletion actions. Uploaded approval changes are queued for cloud synchronization. |
 | `AnalyticsScreen` [the statistics screen] | Displays filters, summaries, charts [visual representations of counts], leaderboards [ranked lists] and drill-downs [more detailed views]. |
 | `HubScreen` [the information center] | Provides the drug index, regulatory information, news, jobs, health days and the TRIPS tracker [a view of selected pharmaceutical trade-related information]. |
 | `TeamScreen` and `TeamFeed` [team-information screens] | Show team statistics and a role-scoped activity feed [a recent ordered list of shared events]. |
@@ -91,7 +91,7 @@ A backend [the part that stores, processes or supplies data behind a screen] her
 
 SQLite [a small relational database engine stored on the device] stores tables [named sets of rows], each containing columns [named fields]. Room [an Android library that maps Kotlin classes and query methods to SQLite] helps define and access those tables. An entity [a Kotlin class describing a stored table] includes `PrescriptionEntity` [a reviewed prescription record]. A DAO [Data Access Object: an interface containing database operations] includes `PrescriptionDao` [the interface used to query and update prescriptions]. A migration [an upgrade step that changes an existing database without intentionally wiping it] moves the schema [the structure of the database] from one version to another.
 
-`MedLenXDatabase` [the application's Room database definition] is version 19. Its registered migrations cover versions 1 through 19; destructive fallback [automatically deleting an incompatible database to start over] is not enabled. `medlenx.db` [the local database file] contains prescriptions, medicines, doctors, queue entries, profiles, targets, visits, reports, aliases and deletion markers. The photo itself lives in an app-owned file; a database row contains its path [the location of that file], not the image bytes [the image’s raw stored data].
+`MedLenXDatabase` [the application's Room database definition] is version 20. Its registered migrations cover versions 1 through 20; destructive fallback [automatically deleting an incompatible database to start over] is not enabled. `medlenx.db` [the local database file] contains prescriptions, medicines, doctors, queue entries, profiles, targets, visits, reports, aliases and deletion markers. The photo itself lives in an app-owned file; a database row contains its path [the location of that file], not the image bytes [the image’s raw stored data].
 
 ### 3.2 The drug catalogue and FTS4
 
@@ -192,12 +192,12 @@ A proposed on-device redaction layer [hiding sensitive image regions before send
 - The requested model IDs [the exact strings sent to OpenRouter] are not a verified model catalogue [a list of currently available services]. There is no live request or evidence that the fallback supports images.
 - The connectivity gate [the pre-request network check] is not a conventional timed circuit breaker, and it cannot prevent all host-specific failures or guarantee lower battery use.
 - FTS4 [the local full-text search facility] has host-side checks [tests using the development machine's SQLite], but a real Android build, generated trigger verification and migration testing remain necessary.
-- Restore creates a reduced record and currently does not restore duplicate linkage [the local association to an earlier similar prescription]. Tombstones only govern local restoration, not global cloud deletion.
+- Restore creates reduced records and reads duplicate metadata; read-only local reconciliation also attempts to identify legacy repeats. Tombstones only govern local restoration, not global cloud deletion.
 - Firebase Authentication [the online identity service] and Firestore rules [the cloud access controls] must be configured and tested; a local setting is not trusted membership. Rules and indexes [query structures] were neither deployed nor emulator-tested here.
-- Cross-device duplicate-override propagation [sharing local duplicate approval between devices] is not implemented; restored records omit duplicate linkage, so duplicate exclusion may differ across devices.
-- A pending field record with a former supervisor snapshot can be skipped after reassignment and still block sign-out. Retain local data and resolve pending work before changing assignments. An unassigned or otherwise unroutable scan can remain pending without blocking sign-out.
+- Owner approvals are queued for cloud propagation, but approvals never uploaded and historical matches cannot be guaranteed across devices.
+- Former-supervisor pending field records are retained locally and classified separately for sign-out using the last verified membership snapshot; stale membership can delay classification. Unroutable scans may remain pending.
 - The AM/ASM roster reflects the latest successful server refresh rather than instantaneous push [automatic updates]. Legacy scans without `managerUid` are owner-only under the checked-in rules; an administrator may explicitly review and backfill historical attribution, never infer it automatically. Historical assigned scans keep their original supervisor snapshot.
-- v19 is not compiled or device-tested here. Host SQLite [desktop database engine] checks simulate migration and search triggers but cannot prove Room-generated schema, rules, background work, maps or actual runtime behavior.
+- v20 is not compiled or device-tested here. Host SQLite [desktop database engine] checks simulate migration and search triggers but cannot prove Room-generated schema, rules, background work, maps or actual runtime behavior.
 
 ### 5.5 Short supervisor questions and answers
 
@@ -289,3 +289,9 @@ This guide explains how the checked-in project is assembled and how you can buil
 4. With an approved test account and synthetic prescription [invented test data], test capture, preview, extraction, fallback, correction, save, upload and restore. Test offline parking and reopening both old and new queue rows. Profile memory and readability on the 4 GB device.
 5. Test a provider-specific failure while Android still reports validated connectivity; the gate cannot prevent that error, and the app can attempt its fallback. Verify each model’s current availability and permitted image input directly with the provider. Redact credentials and personal details before sharing logs.
 6. Present the distinction between implementation, intended benefit and measured result. The app now sends one image per attempt; this is intended to reduce memory and avoid multi-image provider rejection, but no new device or live-provider result proves either outcome.
+
+### Duplicate detection and local database (v20)
+
+`MIGRATION_19_20` adds `content_fingerprint`, `duplicate_of_scan_id`, `is_duplicate`, and `duplicate_approval_pending`, backfilling local links without rewriting earlier migrations. Review warns on a pHash or normalized fuzzy doctor/medicine match. A signed-in MPO can approve a flagged scan; an uploaded scan's owner-only `duplicateApproved` update is queued and acknowledged separately. Server pulls perform local read-only historical reconciliation; they do not rewrite old cloud documents. Settings and the saved scan audit offer explicit retry for pending owner approvals.
+
+These are source-level descriptions, not evidence of runtime correctness: Android compilation, unit tests, emulator rules tests and device validation remain outstanding.

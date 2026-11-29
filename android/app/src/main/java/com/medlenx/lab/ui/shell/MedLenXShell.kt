@@ -517,6 +517,10 @@ fun MedLenXShell(
                     if (!isAsm) {
                     val s = scanVm.state
                     val profile = scanVm.officerProfile
+                    val savedAudit by remember(s.savedPrescriptionId, scanVm.currentUid) {
+                        s.savedPrescriptionId?.let { (context.applicationContext as com.medlenx.lab.MedLenXApp).graph.database.prescriptionDao().observeById(scanVm.currentUid, it) }
+                            ?: kotlinx.coroutines.flow.flowOf(null)
+                    }.collectAsState(initial = null)
                     // Resolved once, here, rather than in the screen: the audit screen's
                     // own-vs-competitor split and the scan view-model that produced the
                     // picks must agree about who "own" is.
@@ -538,6 +542,8 @@ fun MedLenXShell(
                             if (scanVm.state.savedPrescriptionId == id) { scanVm.clear(); navController.popBackStack() }
                         } } },
                         onApprove = { s.savedPrescriptionId?.let { id -> runAuditAction(id, false) {} } },
+                        approvalSyncPending = savedAudit?.let { it.creatorUid == scanVm.currentUid && it.duplicateApprovalPending } == true,
+                        onRetryApprovalSync = settingsVm::retryApprovalSync,
                         onPitchCard = { med ->
                             val sub = med.substitution
                             if (sub != null) {

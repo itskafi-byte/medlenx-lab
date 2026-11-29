@@ -31,6 +31,8 @@ assert db.execute('SELECT company_name, raw_company_name FROM scanned_medicines 
 assert db.execute('SELECT canonical_company_id FROM manufacturer_aliases WHERE alias_string = TRIM(?) COLLATE NOCASE', ('sK+f',)).fetchone()[0] == 'Eskayef Pharmaceuticals Ltd.'
 assert db.execute('SELECT canonical_company_id FROM manufacturer_aliases WHERE alias_string = TRIM(?) COLLATE NOCASE', ('%',)).fetchone() is None
 db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
+db.execute('ALTER TABLE prescriptions ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0')
+db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
 dao = (root/'data/local/Daos.kt').read_text()
 query = re.search(r'@Query\("""(.*?)"""\)\s*suspend fun scanExportRows', dao, re.S).group(1)
 # Find the last Query marker if earlier multiline declarations precede this query.
@@ -38,6 +40,10 @@ query = query.split('@Query("""')[-1]
 rows = db.execute(query, {'currentUid':'alice'}).fetchall()
 assert len(rows) == 3 and rows[0][1] == 'Dr C' and rows[1][3] == 'A, "B"'
 assert all(row[1] != 'Dr B' for row in rows)
+db.execute('UPDATE prescriptions SET is_duplicate=1 WHERE id=1')
+assert db.execute(query, {'currentUid':'alice'}).fetchall() == [rows[0]]
+db.execute('UPDATE prescriptions SET duplicate_approved=1 WHERE id=1')
+assert db.execute(query, {'currentUid':'alice'}).fetchall() == rows
 migration = (root/'data/local/Migrations.kt').read_text()
 repository = (root/'data/repo/ScanRepository.kt').read_text()
 restore = (root/'data/sync/RestoreHistoryWorker.kt').read_text()

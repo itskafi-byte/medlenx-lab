@@ -208,9 +208,23 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
             }
             pages("dcr_reports", "mpoUid") { doc ->
-                val old = dao.reportByCloud(company, doc.id)
-                if (old != null && old.userId == uid && old.syncStatus == "UPLOADED" && doc.text("status") == "REVIEWED")
-                    dao.saveReport(old.copy(status = "REVIEWED", asmFeedback = doc.text("asmFeedback"), reviewedAt = doc.time("reviewedAt")))
+                if (doc.text("status") != "REVIEWED" || doc.text("createdByUid") != uid) return@pages
+                db.withTransaction {
+                    val old = dao.reportByCloud(company, doc.id)
+                    if (old != null) {
+                        if (old.userId == uid && old.syncStatus == "UPLOADED" && old.managerUid == doc.text("managerUid"))
+                            dao.saveReport(old.copy(status = "REVIEWED", asmFeedback = doc.text("asmFeedback"), reviewedAt = doc.time("reviewedAt")))
+                    } else {
+                        // Restore a reviewed report on a new device without replacing an unsent local edit.
+                        val manager = doc.text("managerUid").takeIf { it.isNotBlank() } ?: return@withTransaction
+                        val date = doc.text("reportDate").takeIf { it.isNotBlank() } ?: return@withTransaction
+                        if (doc.id != uid + "_" + date) return@withTransaction
+                        dao.saveReport(DailyCallReportEntity(0, doc.id, uid, manager, company, date,
+                            doc.long("morningDoctorCalls").toInt(), doc.long("eveningDoctorCalls").toInt(), doc.long("pharmacyVisitsCount").toInt(),
+                            doc.long("rxScannedCount").toInt(), doc.double("ordersBookedBdt"), doc.text("marketFeedback"), "REVIEWED",
+                            doc.text("asmFeedback"), doc.time("submittedAt"), doc.time("reviewedAt"), "UPLOADED"))
+                    }
+                }
             }
             return
         }
@@ -325,11 +339,12 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 object FieldSyncScheduler {
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     private fun tag(uid: String) = "field-sync-" + UserCaptureFiles.key(uid)
-    fun enqueueNow(context: Context, uid: String) {
-        if (uid.isBlank() || uid == "legacy_user") return
+    fun enqueueNow(context: Context, uid: String): java.util.UUID? {
+        if (uid.isBlank() || uid == "legacy_user") return null
         val request = OneTimeWorkRequestBuilder<FieldSyncWorker>().setConstraints(network)
             .setInputData(workDataOf("uid" to uid)).addTag(tag(uid)).build()
         WorkManager.getInstance(context).enqueue(request)
+        return request.id
     }
     fun schedulePeriodic(context: Context, uid: String) {
         if (uid.isBlank() || uid == "legacy_user") return

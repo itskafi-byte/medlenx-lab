@@ -27,6 +27,14 @@ assert db.execute(sql, {'uid':'a'}).fetchone()[0] == 3
 assert db.execute(sql, {'uid':'mgr'}).fetchone()[0] == 5
 assert db.execute(sql, {'uid':'other'}).fetchone()[0] == 4
 assert db.execute(sql, {'uid':'nobody'}).fetchone()[0] == 0
+former = re.search(r'@Query\("""((?:(?!""").)*?)"""\)\s*suspend fun formerManagerPendingCount', source, re.S).group(1)
+params = {'uid':'a','company':'c','manager':'new'}
+assert db.execute(former, params).fetchone()[0] == 3
+assert db.execute(former, dict(params, manager='mgr')).fetchone()[0] == 0
+assert db.execute(former, dict(params, company='other')).fetchone()[0] == 0
+assert db.execute(former, dict(params, uid='b')).fetchone()[0] == 3
 vm = (root/'ui/screens/settings/SettingsViewModel.kt').read_text()
 assert 'observePendingFieldCount(currentUid)' in vm and 'pendingFieldCount(currentUid)' in vm
+assert 'formerManagerPendingCount(currentUid, member.companyId, manager)' in vm
+assert 'observePendingMpoRoutes(currentUid)' in vm and 'retryApprovalSync' in vm
 print('fieldsignoutcheck: account-scoped pending field count PASS (host SQLite only)')

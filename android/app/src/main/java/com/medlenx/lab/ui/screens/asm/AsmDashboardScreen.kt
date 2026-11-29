@@ -158,11 +158,12 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
                 Text(joinMeta(session?.zone, session?.district), style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            SecondaryAction(onClick = { vm.refresh(); refreshGeneration++ }) {
+            SecondaryAction(onClick = { vm.refresh(); refreshGeneration++ }, enabled = !vm.refreshing) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(" Refresh", maxLines = 1)
             }
         }
+        vm.refreshMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         EnterpriseCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricTile("Team Rx  ›", "${today.count()} today · ${scans.count { it.createdAt >= days30 }} / 30d", Modifier.weight(1f).clickable { onAnalytics() })

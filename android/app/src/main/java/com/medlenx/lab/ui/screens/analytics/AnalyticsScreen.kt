@@ -264,7 +264,7 @@ fun AnalyticsScreen(
             Column(modifier = Modifier.padding(top = 12.dp)) {
                 doctorList.forEach { doctor ->
                     DoctorLeaderRowView(doctor,
-                        expanded = vm.expandedLeader != null && vm.expandedLeader?.doctorId == doctor.doctorId,
+                        expanded = vm.expandedLeader != null && vm.expandedLeader?.groupKey == doctor.groupKey,
                         medicines = vm.leaderMedicines, loading = vm.leaderMedicinesLoading,
                         detailError = vm.leaderMedicinesError, ownCompany = vm.currentCompanyName,
                         onDoctorClick = { vm.toggleLeader(doctor) },
@@ -468,6 +468,7 @@ private fun CompanyDrilldownBody(d: Drilldown.Company) {
         )
     }
 
+    Text("Brand shares use all ${d.identifiedTotal} identified-company medicine mentions in this filter.", style = MlxType.Meta, color = Mlx.Text500)
     // Side by side, as the web's `gridTemplateColumns: "1fr 1fr"`.
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DrilldownColumn(
@@ -475,7 +476,7 @@ private fun CompanyDrilldownBody(d: Drilldown.Company) {
             d.generics,
             Modifier.weight(1f),
         )
-        DrilldownColumn("Top Brands", d.brands, Modifier.weight(1f))
+        DrilldownColumn("Top Brands", d.brands, Modifier.weight(1f), denominator = d.identifiedTotal)
     }
     Text(
         text = "Top Prescribing Doctors",
@@ -491,6 +492,7 @@ private fun CompanyDrilldownBody(d: Drilldown.Company) {
 
 @Composable
 private fun BrandDrilldownBody(d: Drilldown.Brand) {
+    Text("Share of identified-company mentions: " + String.format(java.util.Locale.US, "%.1f%%", if (d.identifiedTotal == 0) 0.0 else d.identifiedCount * 100.0 / d.identifiedTotal))
     if (d.doctors.isEmpty()) {
         // The web's exact wording for this case.
         EmptyDrilldown("No doctors found for this brand.")
@@ -589,7 +591,7 @@ private fun BucketDrilldownBody(d: Drilldown.Bucket, onOpenCompany: (String) -> 
 }
 
 @Composable
-private fun DrilldownColumn(title: String, rows: List<DrillCountRow>, modifier: Modifier = Modifier) {
+private fun DrilldownColumn(title: String, rows: List<DrillCountRow>, modifier: Modifier = Modifier, denominator: Int? = null) {
     Column(modifier = modifier) {
         Text(
             text = title,
@@ -599,13 +601,13 @@ private fun DrilldownColumn(title: String, rows: List<DrillCountRow>, modifier: 
         if (rows.isEmpty()) {
             EmptyDrilldown("None captured.")
         } else {
-            rows.forEach { DrilldownRankRow(it.name, it.count) }
+            rows.forEach { DrilldownRankRow(it.name, it.count, denominator) }
         }
     }
 }
 
 @Composable
-private fun DrilldownRankRow(name: String, count: Int) {
+private fun DrilldownRankRow(name: String, count: Int, denominator: Int? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -620,7 +622,8 @@ private fun DrilldownRankRow(name: String, count: Int) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(text = count.toString(), style = MlxType.Meta, color = Mlx.Text900)
+        val suffix = denominator?.let { " · " + String.format(java.util.Locale.US, "%.1f%%", if (it > 0) count * 100.0 / it else 0.0) }.orEmpty()
+        Text(text = count.toString() + suffix, style = MlxType.Meta, color = Mlx.Text900)
     }
 }
 

@@ -26,6 +26,9 @@ import com.medlenx.lab.data.repo.CompanySlice
 import com.medlenx.lab.data.repo.DashboardKpis
 import com.medlenx.lab.data.repo.DoctorLeader
 import com.medlenx.lab.data.repo.DoctorIntelligence
+import com.medlenx.lab.data.repo.DoctorGrouping
+import com.medlenx.lab.data.repo.CompanyAliases
+import com.medlenx.lab.data.local.DoctorPrescriptionCompanyCount
 import com.medlenx.lab.data.repo.Intelligence
 import com.medlenx.lab.data.repo.MedexIndex
 import com.medlenx.lab.data.repo.MostPrescribed
@@ -119,7 +122,7 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateLeaderSpecialty(value: String) { leaderSpecialty = value; resetLeader() }
     fun updateLeaderSort(value: LeaderSort) { if (leaderSort != value) { leaderSort = value; resetLeader() } }
     fun toggleLeader(row: DoctorLeaderRow) {
-        if (expandedLeader?.doctorId == row.doctorId && expandedLeader != null) {
+        if (expandedLeader?.groupKey == row.groupKey && expandedLeader != null) {
             leaderDetailJob?.cancel(); expandedLeader = null; leaderMedicinesLoading = false; return
         }
         leaderDetailJob?.cancel()
@@ -129,12 +132,16 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
         leaderMedicinesLoading = true
         val f = filters
         val period = leaderPeriod
-        val search = leaderSearch.trim()
-        val specialty = leaderSpecialty
         leaderDetailJob = viewModelScope.launch {
             try {
-                leaderMedicines = prescriptionDao.doctorLeaderMedicines(currentUid, row.doctorId, period.startMillis(),
-                    f.district, f.territory, f.specialty, f.mrId, f.source, search, specialty)
+                val aliases = app.graph.database.manufacturerAliasDao().allAliases().associate { it.aliasString.trim().lowercase(java.util.Locale.ROOT) to it.canonicalCompanyId }
+                val events = prescriptionDao.doctorLeaderEvents(currentUid, period.startMillis(),
+                    f.district, f.territory, f.specialty, f.mrId, f.source)
+                    .filter { DoctorGrouping.matches(it.prescription.doctorName, row.groupKey) }
+                leaderMedicines = events.flatMap { it.medicines }.groupBy {
+                    (it.brandName.trim().ifBlank { "Unidentified medicine" } to CompanyAliases.canonical(it.companyName, aliases))
+                }.map { (key, meds) -> DoctorBrandCount(key.first, key.second, meds.size) }
+                    .sortedWith(compareByDescending<DoctorBrandCount> { it.count }.thenBy { it.brand.lowercase() }.thenBy { it.company.lowercase() })
                 leaderMedicinesLoading = false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { leaderMedicinesError = e.message ?: "Could not load medicines"; leaderMedicinesLoading = false }
@@ -475,6 +482,7 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
                 totalItems = prescriptionDao.companyItemCount(currentUid,
                     company, since, f.district, f.territory, f.specialty, f.mrId, f.source,
                 ),
+                identifiedTotal = prescriptionDao.companyShareRows(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source).sumOf { it.count },
                 topGenericItems = generics.sumOf { it.count },
                 generics = generics,
                 brands = prescriptionDao.companyBrands(currentUid,
@@ -510,6 +518,8 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
         openDrilldown { f, since ->
             Drilldown.Brand(
                 brand = brand,
+                identifiedCount = prescriptionDao.brandIdentifiedCount(currentUid, brand, since, f.district, f.territory, f.specialty, f.mrId, f.source),
+                identifiedTotal = prescriptionDao.itemCountSince(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source),
                 doctors = prescriptionDao.brandDoctors(currentUid,
                     brand, since, BRAND_DOCTOR_LIMIT,
                     f.district, f.territory, f.specialty, f.mrId, f.source,
@@ -559,13 +569,22 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
                 feedJob?.cancel()
                 livePage = emptyList()
                 feedJob = launch {
-                    combine(prescriptionDao.observeAuditFeed(currentUid, filter.name, livePageSize, offset, doctor != null, doctor?.doctorId),
-                        prescriptionDao.observeAuditFeedCount(currentUid, filter.name, doctor != null, doctor?.doctorId)) { events, count -> events to count }
-                        .collect { (events, count) ->
-                            liveTotal = count
-                            if (offset > 0 && offset >= count) liveOffset = if (count == 0) 0 else ((count - 1) / livePageSize) * livePageSize
-                            else livePage = events
+                    if (doctor == null) {
+                        combine(prescriptionDao.observeAuditFeed(currentUid, filter.name, livePageSize, offset, false, null),
+                            prescriptionDao.observeAuditFeedCount(currentUid, filter.name, false, null)) { events, count -> events to count }
+                            .collect { (events, count) ->
+                                liveTotal = count
+                                if (offset > 0 && offset >= count) liveOffset = if (count == 0) 0 else ((count - 1) / livePageSize) * livePageSize
+                                else livePage = events
+                            }
+                    } else {
+                        prescriptionDao.observeGroupedDoctorAudit(currentUid, filter.name).collect { events ->
+                            val matching = events.filter { DoctorGrouping.matches(it.prescription.doctorName, doctor.groupKey) }
+                            liveTotal = matching.size
+                            if (offset > 0 && offset >= matching.size) liveOffset = if (matching.isEmpty()) 0 else ((matching.size - 1) / livePageSize) * livePageSize
+                            else livePage = matching.drop(offset).take(livePageSize)
                         }
+                    }
                 }
             }
         }
@@ -608,19 +627,12 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
                     ownCompanyName = ownCompany,
                 )
 
-                // `limit = 8`, not the DAO's default 10: the web's dashboard asks for
-                // eight (`/api/dashboard/most-prescribed?limit=8`, index.html:2497) even
-                // though the endpoint's own default is 10, and the number matters for
-                // more than how tall the chart is. `AnalyticsMetrics.mostPrescribed`
-                // computes each bar's share over the rows it was given, so eight bars and
-                // ten bars print different percentages for the same data - the web's and
-                // the app's would disagree on every bar.
+                val companyRows = prescriptionDao.companyShareRows(currentUid, since = since, district = f.district, territory = f.territory, specialty = f.specialty, mrId = f.mrId, source = f.source)
                 mostPrescribed = AnalyticsMetrics.mostPrescribed(
                     prescriptionDao.mostPrescribedRows(currentUid, since = since, limit = 8, district = f.district, territory = f.territory, specialty = f.specialty, mrId = f.mrId, source = f.source),
+                    identifiedTotal = companyRows.sumOf { it.count },
                 )
-                companyShare = AnalyticsMetrics.companyShare(
-                    prescriptionDao.companyShareRows(currentUid, since = since, district = f.district, territory = f.territory, specialty = f.specialty, mrId = f.mrId, source = f.source),
-                )
+                companyShare = AnalyticsMetrics.companyShare(companyRows)
                 specialtyCompanyConfigured = ownCompany.isNotBlank()
                 val specialtyRows = prescriptionDao.specialtyCompanyCounts(currentUid, since,
                     f.district, f.territory, f.specialty, f.mrId, f.source)
@@ -662,21 +674,45 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
                 val since = period.startMillis()
                 val profileCompany = app.graph.profileDao.current(currentUid)?.company.orEmpty()
                 val ownCompany = app.graph.database.manufacturerAliasDao().canonicalFor(profileCompany) ?: profileCompany
-                val ownToken = ownCompany.split(" ").first()
-                val total = prescriptionDao.doctorLeaderTotal(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source, search, specialty)
+                val events = prescriptionDao.doctorLeaderEvents(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source)
+                val aliases = app.graph.database.manufacturerAliasDao().allAliases().associate { it.aliasString.trim().lowercase(java.util.Locale.ROOT) to it.canonicalCompanyId }
+                val grouped = DoctorGrouping.group(events.map { event ->
+                    DoctorGrouping.Snapshot(event.prescription.doctorName, event.prescription.doctorSpecialty, event.prescription.doctorId, event)
+                }).filter { group ->
+                    (specialty.isBlank() || group.specialty.equals(specialty, ignoreCase = true)) &&
+                        (search.isBlank() || group.snapshots.any { it.name.contains(search, ignoreCase = true) })
+                }
+                val all = withContext(Dispatchers.Default) {
+                    grouped.map { group ->
+                        val rows = group.snapshots.map { it.value }
+                        val meds = rows.flatMap { it.medicines }
+                        fun own(name: String?) = ownCompany.isNotBlank() && CompanyAliases.canonical(name, aliases).equals(ownCompany.trim(), ignoreCase = true)
+                        val matchRx = if (ownCompany.isBlank()) null else rows.count { e -> e.medicines.any { own(it.companyName) } }
+                        val first = rows.first().prescription
+                        val leader = DoctorLeader(
+                            doctorId = null, doctorIds = group.doctorIds, groupKey = group.key,
+                            doctorName = group.name, chamber = first.chamber.ifBlank { "N/A" }, specialty = group.specialty.ifBlank { "General" },
+                            district = first.district, territory = first.territory, prescriptions = rows.size,
+                            brandMatchRx = matchRx, volumeOwn = meds.count { own(it.companyName) },
+                            volumeCompetitor = meds.count { !own(it.companyName) }, total = meds.size,
+                            conversionRate = if (rows.isEmpty()) 0.0 else (matchRx ?: 0) * 100.0 / rows.size,
+                        )
+                        val intelligence = rows.flatMap { event ->
+                            if (event.medicines.isEmpty()) listOf(DoctorPrescriptionCompanyCount(null, event.prescription.id, "", 0))
+                            else event.medicines.groupingBy { CompanyAliases.canonical(it.companyName, aliases) }.eachCount().map { (company, count) ->
+                                DoctorPrescriptionCompanyCount(null, event.prescription.id, company, count)
+                            }
+                        }
+                        DoctorIntelligence.enrich(listOf(leader), intelligence, ownCompany).single()
+                    }.sortedWith(compareByDescending<DoctorLeader> {
+                        if (sort == LeaderSort.ATTACK) it.topCompetitorSharePct ?: 0f else (it.brandMatchRx ?: 0).toFloat()
+                    }.thenByDescending { it.prescriptions }.thenBy { it.groupKey })
+                }
+                val total = all.size
                 val offset = if (requestedOffset >= total) 0 else requestedOffset
-                val page = AnalyticsMetrics.doctorLeaders(
-                    rows = prescriptionDao.doctorLeaderRows(currentUid, since,
-                        if (ownToken.isBlank()) "" else "%$ownToken%", ownCompany, pageSize, offset,
-                        f.district, f.territory, f.specialty, f.mrId, f.source, search, specialty, sort.name),
-                    total = total, limit = pageSize, offset = offset,
-                ).doctors
-                val intelligence = if (page.isEmpty()) emptyList() else prescriptionDao.doctorLeaderIntelligence(
-                    currentUid, since, page.mapNotNull { it.doctorId }, page.any { it.doctorId == null },
-                    f.district, f.territory, f.specialty, f.mrId, f.source, search, specialty)
                 leaderOffset = offset
                 leaderTotal = total
-                leaders = DoctorIntelligence.enrich(page, intelligence, ownCompany)
+                leaders = all.drop(offset).take(pageSize)
                 leaderLoading = false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { leaderLoading = false; leaderError = e.message ?: "Could not load the leaderboard" }

@@ -100,8 +100,18 @@ fun ScanHome(
         if (company.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList()) else fieldVm.dao.targetsForMpo(fieldVm.uid, company)
     }
     val allocations by targetFlow.collectAsState(initial = emptyList())
-    val allocation = allocations.firstOrNull { it.month == java.time.YearMonth.now().toString() && it.syncStatus == "UPLOADED" }
-    val activeTarget = allocation?.dailyRxTarget?.takeIf { it > 0 } ?: vm.dailyTarget
+    val allocation = allocations.firstOrNull { it.month == java.time.YearMonth.now().toString() && it.syncStatus == "UPLOADED" && it.managerUid == member?.managerUid }
+    val activeTarget = allocation?.dailyRxTarget ?: vm.dailyTarget
+    val allocatedBrands = remember(allocation?.brandTargetsJson, vm.monthlyBrandCounts) {
+        allocation?.brandTargetsJson?.let { raw -> runCatching {
+            val json = org.json.JSONObject(raw)
+            json.keys().asSequence().mapNotNull { name ->
+                val amount = (json.opt(name) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 } ?: return@mapNotNull null
+                DashboardBrandKpi(name, amount, vm.monthlyBrandCounts[name.trim().lowercase(java.util.Locale.ROOT)] ?: 0)
+            }.sortedBy { it.brand.lowercase(java.util.Locale.ROOT) }.toList()
+        }.getOrNull() }
+    }
+    val brandTargets = allocatedBrands ?: vm.monthlyBrandKpis
     var selected by remember { mutableStateOf<PrescriptionEntity?>(null) }
     vm.claimCompany?.let { company ->
         AlertDialog(
@@ -151,7 +161,7 @@ fun ScanHome(
                     if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
                     com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                     DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
-                    MonthlyBrandTargets(vm.monthlyBrandKpis)
+                    MonthlyBrandTargets(brandTargets)
                     TopDoctorsSummary(vm.weeklyTopDoctors)
                     ClaimAuditsCard(vm)
                 }
@@ -169,7 +179,7 @@ fun ScanHome(
                 if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
                 com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                 DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
-                MonthlyBrandTargets(vm.monthlyBrandKpis)
+                MonthlyBrandTargets(brandTargets)
                 TopDoctorsSummary(vm.weeklyTopDoctors)
                 ClaimAuditsCard(vm)
                 RecentCaptures(vm.recentCaptures, vm.currentUid) { selected = it }
@@ -275,10 +285,10 @@ private fun MonthlyBrandTargets(rows: List<DashboardBrandKpi>?) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(row.brand, modifier = Modifier.weight(1f), style = MlxType.BodySmall,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (row.target > 0) "${row.scans} / ${row.target}" else "${row.scans} scans · no target",
+                            Text(if (row.target > 0) "${row.scans} / ${if (row.target % 1.0 == 0.0) row.target.toLong().toString() else row.target.toString()}" else "${row.scans} scans · no target",
                                 style = MlxType.Meta, color = Mlx.Text500)
                         }
-                        val progress = if (row.target > 0) (row.scans.toFloat() / row.target).coerceIn(0f, 1f) else 0f
+                        val progress = if (row.target > 0) (row.scans.toDouble() / row.target).toFloat().coerceIn(0f, 1f) else 0f
                         Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Mlx.Brand100)
                             .progressSemantics(progress)) {
                             Box(Modifier.fillMaxWidth(progress).height(8.dp).clip(CircleShape).background(Mlx.Cyan500))

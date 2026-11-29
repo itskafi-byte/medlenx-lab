@@ -390,6 +390,7 @@ fun SettingsScreen(
                 Text("Field records without a capture-time supervisor cannot be rerouted automatically; contact your administrator.",
                     style = MlxType.Footnote, color = Mlx.Text500)
             }
+            if (vm.unroutableFormerManager > 0) Text("${vm.unroutableFormerManager} field records belong to a former supervisor and cannot be automatically rerouted. They remain on this device after sign-out; contact your administrator.", style = MlxType.BodySmall, color = Mlx.Warn600)
             vm.signOutError?.let { Text(it, style = MlxType.BodySmall, color = MaterialTheme.colorScheme.error) }
         }
 
@@ -402,6 +403,12 @@ fun SettingsScreen(
                     style = MlxType.BodySmall,
                     color = Mlx.Text600,
                 )
+            }
+            if (!isAsm) {
+                if (vm.rejectedApprovals > 0) Text("${vm.rejectedApprovals} duplicate approval(s) were rejected and remain local. Fix access, then retry sync.", style = MlxType.BodySmall, color = MaterialTheme.colorScheme.error)
+                else Text("Retry pending duplicate approval updates after correcting access or connectivity.", style = MlxType.BodySmall, color = Mlx.Text500)
+                OutlinedButton(onClick = vm::retryApprovalSync) { Text("Retry Sync") }
+                vm.approvalRetryMessage?.let { Text(it, style = MlxType.BodySmall, color = Mlx.Text600) }
             }
         }
 

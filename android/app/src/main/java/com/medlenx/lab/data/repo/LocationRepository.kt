@@ -1,6 +1,7 @@
 package com.medlenx.lab.data.repo
 
 import android.annotation.SuppressLint
+import android.util.Log
 import android.Manifest
 import android.content.pm.PackageManager
 import android.location.Address
@@ -103,7 +104,9 @@ class LocationRepository(
     /** Request a fresh one-shot fix; cancellation and timeout remove the platform request. */
     @SuppressLint("MissingPermission")
     suspend fun currentFix(): GpsFix? {
-        if (!hasLocationPermission()) return null
+        val permission = hasLocationPermission()
+        Log.d("MedLenXGeo", "currentFix permission=$permission fine=${hasFinePermission()}")
+        if (!permission) return null
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         for (provider in providers(manager)) {
             val requestedAt = SystemClock.elapsedRealtimeNanos()
@@ -142,6 +145,7 @@ class LocationRepository(
                 }
             }
             }
+            Log.d("MedLenXGeo", "provider=$provider coordinatesPresent=${fix != null}")
             if (fix != null) return fix
         }
         return null

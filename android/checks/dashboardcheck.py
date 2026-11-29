@@ -51,10 +51,11 @@ assert db.execute(query('observeDashboardBrandScans'), dict(month, currentUid='c
 vm = (root / 'ui/screens/scan/ScanViewModel.kt').read_text()
 ui = (root / 'ui/screens/scan/ScanHome.kt').read_text()
 assert 'profileDao.observeTargets(currentUid)' in vm and 'observeDashboardBrandScans(currentUid, start, end)' in vm
-assert 'observeDashboardTopDoctors(currentUid, start, end)' in vm
+assert 'observeWeeklyDoctorSnapshots(currentUid, start, end)' in vm and 'DoctorGrouping.summarize' in vm
 assert 'YearMonth.from(now)' in vm and 'now.dayOfWeek.value - 1' in vm and 'ZoneId.systemDefault()' in vm
 assert 'monthJob?.cancel()' in vm and 'weekJob?.cancel()' in vm and '.take(3)' in vm
-assert ui.count('MonthlyBrandTargets(vm.monthlyBrandKpis)') == 2
+assert ui.count('MonthlyBrandTargets(brandTargets)') == 2
+assert 'allocation?.brandTargetsJson' in ui and 'it.managerUid == member?.managerUid' in ui
 assert ui.count('TopDoctorsSummary(vm.weeklyTopDoctors)') == 2
 assert 'Monthly Brand Targets' in ui and 'Top Doctors (This Week)' in ui and '.progressSemantics(progress)' in ui
 print('dashboardcheck: UID isolation, distinct scans, dates, ranking, flow and UI wiring PASS')

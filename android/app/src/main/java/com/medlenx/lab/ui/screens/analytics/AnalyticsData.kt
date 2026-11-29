@@ -73,6 +73,7 @@ sealed interface Drilldown {
     data class Company(
         val company: String,
         val totalItems: Int,
+        val identifiedTotal: Int,
         val topGenericItems: Int,
         val generics: List<DrillCountRow>,
         val brands: List<DrillCountRow>,
@@ -105,6 +106,8 @@ sealed interface Drilldown {
     data class Brand(
         val brand: String,
         val doctors: List<BrandDoctorRow>,
+        val identifiedCount: Int,
+        val identifiedTotal: Int,
     ) : Drilldown {
         override val title: String get() = brand
     }
@@ -128,6 +131,8 @@ data class DoctorLeaderRow(
     val ourSharePct: Float?,
     val topCompetitorSharePct: Float?,
     val otherSharePct: Float?,
+    val doctorIds: List<Long> = emptyList(),
+    val groupKey: String = "",
 )
 
 data class LiveScanRow(

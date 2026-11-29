@@ -59,9 +59,12 @@ companies/{companyId}                    administrator-owned company document
 | `lat`, `lng` | Optional paired numbers, latitude −90…90 and longitude −180…180. Both or neither must be present. |
 | `geoDistrict`, `upazila` | Optional strings, each at most 200 characters. |
 | `territoryVerdict` | Optional string `IN_TERRITORY` or `OFF_TERRITORY`. Unknown is omitted, not uploaded as `UNKNOWN`. Older records may lack all geo fields. |
+| `imageHash`, `contentFingerprint` | Optional bounded strings (up to 128 characters) for visual and content matching. |
+| `isDuplicate`, `duplicateApproved` | Optional booleans; older documents may omit them. |
+| `duplicateOfScanId` | Optional null or lowercase v4 UUID naming the earlier scan. |
 | `medex_product_ids` | Optional string added later by owner-only metadata backfill [filling selected missing information] on an already uploaded scan, not allowed in initial create; at most 32000 characters. |
 
-Owner updates are limited to adding missing `prescription_date`, `prescription_date_raw`, or `medex_product_ids` under the rules; geo and attribution are immutable to clients. Scan deletion is denied. Legacy scans lacking `managerUid` remain readable only to the original `createdByUid` under these rules, provided that owner is active and has a valid role. The app never infers or uploads historical supervisor assignments. An administrator can explicitly review and, if appropriate, separately backfill a historically verified assignment with an approved audit procedure; this is privileged manual work, not an app feature. Never guess or mass-assign a current supervisor to old records.
+Owner updates are limited to adding missing `prescription_date`, `prescription_date_raw`, or `medex_product_ids`, and changing boolean `duplicateApproved` under the rules; geo and attribution are immutable to clients. Scan deletion is denied. Legacy scans lacking `managerUid` remain readable only to the original `createdByUid` under these rules, provided that owner is active and has a valid role. The app never infers or uploads historical supervisor assignments. An administrator can explicitly review and, if appropriate, separately backfill a historically verified assignment with an approved audit procedure; this is privileged manual work, not an app feature. Never guess or mass-assign a current supervisor to old records.
 
 ### Field-work data
 
@@ -155,3 +158,7 @@ firebase deploy --only firestore:rules,firestore:indexes --project YOUR_PROJECT_
 
 Replace `YOUR_PROJECT_ID` with the approved real project ID. The CLI deploys both files referenced by that configuration; the `emulators` section is for local testing. Alternatively create each composite index [multi-field query index] listed verbatim in `firestore.indexes.json` using **Firestore Database → Indexes → Composite → Create index**, choosing collection ID, fields, order and collection scope exactly as listed, then wait for build completion. Single-field equality/document-ID pagination also relies on Firestore's normal single-field indexes [indexes on individual fields]. Do not copy the JSON into the Rules editor.
 4. After deployment, review the project rules and index build status. Using only approved synthetic accounts and records in an isolated test environment, perform the same allow/deny checks and verify client uploads, restore, roster refresh, scoped analytics, account switching and offline behavior. Never put synthetic records in the real project under this workflow. Confirm production onboarding manually without exposing patient information.
+
+### Local v20 duplicate handling
+
+Room `MIGRATION_19_20` adds `content_fingerprint`, `duplicate_of_scan_id`, `is_duplicate`, and `duplicate_approval_pending`. Local review warns on pHash or fuzzy normalized content matches. A signed-in active MPO owner queues approval updates; AM/ASM pulls and historical reconciliation are read-only. Legacy cloud documents remain compatible and are not silently backfilled by reconciliation. Unit, emulator and device validation are still required before deploying the checked-in rules.

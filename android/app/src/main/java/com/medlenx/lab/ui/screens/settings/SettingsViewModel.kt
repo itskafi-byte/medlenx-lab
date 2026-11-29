@@ -29,6 +29,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import com.medlenx.lab.data.sync.ProfileCloudSync
 import com.medlenx.lab.data.sync.UploadScheduling
+import com.medlenx.lab.data.sync.TrustedMembership
+import com.medlenx.lab.data.model.UserRole
+import com.medlenx.lab.data.repo.FieldRouting
 import com.medlenx.lab.data.model.BdLocations
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
@@ -145,8 +148,41 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             return allCompanies.filter { it.contains(q, ignoreCase = true) }.take(8)
         }
 
+    var unroutableFormerManager by mutableStateOf(0)
+        private set
     var pendingUploads by mutableStateOf<Int?>(null)
         private set
+    var approvalRetryMessage by mutableStateOf<String?>(null)
+        private set
+    var rejectedApprovals by mutableStateOf(0)
+        private set
+
+    private suspend fun refreshRejectedApprovals() {
+        val prefs = app.getSharedPreferences("duplicate_approval_rejections", Context.MODE_PRIVATE)
+        rejectedApprovals = app.graph.database.prescriptionDao().pendingDuplicateApprovals(currentUid).count { rx ->
+            prefs.getBoolean(UserCaptureFiles.key(currentUid + "|" + rx.companyId + "|" + rx.scanId), false)
+        }
+    }
+
+    /** Explicitly retry only this signed-in owner's previously rejected approvals. */
+    fun retryApprovalSync() {
+        viewModelScope.launch {
+            try {
+                check(currentUid.isNotBlank() && FirebaseAuth.getInstance().currentUser?.uid == currentUid)
+                val rows = app.graph.database.prescriptionDao().pendingDuplicateApprovals(currentUid)
+                val prefs = app.getSharedPreferences("duplicate_approval_rejections", Context.MODE_PRIVATE)
+                val edit = prefs.edit()
+                rows.forEach { rx -> edit.remove(UserCaptureFiles.key(currentUid + "|" + rx.companyId + "|" + rx.scanId)) }
+                check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
+                check(edit.commit())
+                refreshRejectedApprovals()
+                UploadScheduling.enqueue(app, currentUid)
+                approvalRetryMessage = if (rows.isEmpty()) "No pending owner approvals to retry." else "Retry scheduled for ${rows.size} pending approval(s)."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { approvalRetryMessage = "Could not schedule approval retry. Please try again." }
+        }
+    }
+
     var syncTrouble by mutableStateOf(false)
         private set
     var signOutBusy by mutableStateOf(false)
@@ -250,8 +286,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             try {
                 app.graph.database.withTransaction {
                     check(FirebaseAuth.getInstance().currentUser?.uid == currentUid && currentUid.isNotBlank())
+                    val member = TrustedMembership.session.value?.takeIf { it.uid == currentUid && it.active }
+                        ?: TrustedMembership.cachedSnapshot(app, currentUid)
+                    val manager = member?.managerUid?.takeIf { it.isNotBlank() }
+                    val former = if (member?.role == UserRole.MPO && manager != null)
+                        app.graph.database.fieldWorkDao().formerManagerPendingCount(currentUid, member.companyId, manager) else 0
                     val count = app.graph.database.prescriptionDao().routablePendingCount(currentUid) +
-                        app.graph.database.fieldWorkDao().pendingFieldCount(currentUid)
+                        app.graph.database.fieldWorkDao().pendingFieldCount(currentUid) - former
                     if (count > 0) {
                         signOutError = "Sync in progress. Please wait for $count pending scan or field records to upload before signing out."
                     } else {
@@ -412,12 +453,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         ((info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING) &&
                             info.runAttemptCount >= 2)
                 }
-            }.collect { syncTrouble = it }
+            }.collect { syncTrouble = it; refreshRejectedApprovals() }
         }
         viewModelScope.launch {
             combine(app.graph.database.prescriptionDao().observeRoutablePendingCount(currentUid),
-                app.graph.database.fieldWorkDao().observePendingFieldCount(currentUid)) { scans, field -> scans + field }
-                .collect { pendingUploads = it }
+                app.graph.database.fieldWorkDao().observePendingFieldCount(currentUid),
+                app.graph.database.fieldWorkDao().observePendingMpoRoutes(currentUid), TrustedMembership.session) { scans, field, routes, session ->
+                val member = session?.takeIf { it.uid == currentUid && it.active } ?: TrustedMembership.cachedSnapshot(app, currentUid)
+                val manager = member?.managerUid?.takeIf { it.isNotBlank() }
+                val former = if (member?.role == UserRole.MPO && manager != null) routes.count { FieldRouting.formerManager(it.company, it.managerUid, member.companyId, manager) } else 0
+                (scans + field - former) to former
+            }.collect { (pending, former) -> pendingUploads = pending; unroutableFormerManager = former }
         }
         viewModelScope.launch {
             app.graph.database.prescriptionDao().observeTrappedCount().collect { trappedCount = it }

@@ -68,7 +68,9 @@ import com.medlenx.lab.data.local.CompanyShareRow
 import com.medlenx.lab.data.local.MostPrescribedRow
 import com.medlenx.lab.data.local.ScanExportRow
 import com.medlenx.lab.data.local.TopBrandRow
+import com.medlenx.lab.data.repo.DoctorGrouping
 import com.medlenx.lab.data.repo.AnalyticsMetrics
+import com.medlenx.lab.data.repo.CompanyAliases
 import com.medlenx.lab.data.repo.MedicineMatcher
 import com.medlenx.lab.ui.components.MlxCard
 import com.medlenx.lab.ui.screens.analytics.AnalyticsViewModel
@@ -98,9 +100,15 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
     val assigned = team.map { it.uid }.toSet()
     LaunchedEffect(assigned, selected) { if (selected.isNotBlank() && selected !in assigned) selected = "" }
     // Protect against a stale Flow emission during a scope/roster transition.
+    var aliases by remember(company) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(company) {
+        aliases = vm.graph.database.manufacturerAliasDao().allAliases().associate { it.aliasString.trim().lowercase(java.util.Locale.ROOT) to it.canonicalCompanyId }
+    }
+    fun canonical(name: String?): String = CompanyAliases.canonical(name, aliases)
     val auditEvents = fetched.filter { e -> e.prescription.userId == vm.uid && e.prescription.companyId == company &&
         e.prescription.managerUid == vm.uid && e.prescription.creatorUid in assigned &&
         (selected.isBlank() || e.prescription.creatorUid == selected) && e.prescription.syncStatus == "UPLOADED" }
+        .map { event -> event.copy(medicines = event.medicines.map { med -> med.copy(companyName = canonical(med.companyName)) }) }
     val events = auditEvents.filter { !it.prescription.isDuplicate || it.prescription.duplicateApproved }
     val profile by remember(vm.uid) { vm.graph.profileDao.observe(vm.uid) }.collectAsState(initial = null)
     var ownCompany by remember(company) { mutableStateOf("") }
@@ -109,34 +117,35 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
         ownCompany = if (own.confirmed) vm.graph.database.manufacturerAliasDao().canonicalFor(own.name) ?: own.name else ""
     }
     val now = System.currentTimeMillis(); val span = 30L * 24 * 60 * 60 * 1000
-    val month = events.filter { it.prescription.createdAt >= now - span && it.prescription.createdAt <= now }
+    val month = events.filter { it.prescription.createdAt >= now - span }
     val previous = events.filter { it.prescription.createdAt >= now - 2 * span && it.prescription.createdAt < now - span }
     val items = month.flatMap { it.medicines }
     val previousItems = previous.flatMap { it.medicines }
-    fun isOwn(name: String?) = ownCompany.isNotBlank() && MedicineMatcher.sameCompany(name, ownCompany)
-    val brands = items.filter { it.brandName.isNotBlank() }.groupBy { Triple(it.brandName, it.generic, it.companyName) }
-        .map { (key, value) -> MostPrescribedRow(key.first, key.second, key.third, value.count()) }
+    fun isOwn(name: String?) = ownCompany.isNotBlank() && canonical(name).equals(ownCompany.trim(), ignoreCase = true)
+    fun identified(med: ScannedMedicineEntity) = !med.companyName.isNullOrBlank() && !med.companyName.orEmpty().contains("unknown", ignoreCase = true) && !med.companyName.orEmpty().contains("live search failed", ignoreCase = true)
+    val identifiedItems = items.filter(::identified)
+    val brands = identifiedItems.filter { it.brandName.isNotBlank() }.groupBy { it.brandName }
+        .map { (key, value) -> MostPrescribedRow(key, value.minOf { it.generic }, value.map { it.companyName }.distinctBy { it.orEmpty().lowercase(java.util.Locale.ROOT) }.singleOrNull().orEmpty(), value.count()) }
         .sortedByDescending { it.captureCount }.take(8)
-    val companyRows = items.mapNotNull { it.companyName?.takeIf { name -> name.isNotBlank() } }
-        .groupingBy { it }.eachCount().map { CompanyShareRow(it.key, it.value) }.sortedByDescending { it.count }
-    val bar = AnalyticsMetrics.mostPrescribed(brands)
+    val companyRows = identifiedItems.mapNotNull { it.companyName?.takeIf { name -> name.isNotBlank() } }
+        .groupBy { it.lowercase(java.util.Locale.ROOT) }.values.map { CompanyShareRow(it.first(), it.size) }.sortedByDescending { it.count }
+    val bar = AnalyticsMetrics.mostPrescribed(brands, identifiedItems.size)
     val shares = AnalyticsMetrics.companyShare(companyRows)
-    val ownCount = items.count { isOwn(it.companyName) }
+    val ownCount = identifiedItems.count { isOwn(it.companyName) }
+    val identifiedPrevious = previousItems.filter(::identified)
     val dayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     val top = brands.firstOrNull()?.let { TopBrandRow(it.brandName, it.companyName, it.captureCount) }
-    val doctors = month.map { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
-        .filter { it.first.isNotBlank() }.toSet().size
-    val allDoctors = events.map { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
-        .filter { it.first.isNotBlank() }.toSet().size
+    val doctors = month.map { DoctorGrouping.key(it.prescription.doctorName) }.filter { it.isNotBlank() }.toSet().size
+    val allDoctors = events.map { DoctorGrouping.key(it.prescription.doctorName) }.filter { it.isNotBlank() }.toSet().size
     val kpis = AnalyticsMetrics.dashboardKpis(
         totalToday = events.count { it.prescription.createdAt >= dayStart && it.prescription.createdAt <= now },
         totalWeek = events.count { it.prescription.createdAt >= now - 7L * 24 * 60 * 60 * 1000 && it.prescription.createdAt <= now },
         totalMonth = month.count(), totalAll = events.count(), scansCur = month.count(), scansPrev = previous.count(),
-        itemsTotal = items.count(), ownCount = ownCount, prevItems = previousItems.count(),
-        prevOwn = previousItems.count { isOwn(it.companyName) }, topBrand = top, activeDoctors = doctors,
+        itemsTotal = identifiedItems.count(), ownCount = ownCount, prevItems = identifiedPrevious.count(),
+        prevOwn = identifiedPrevious.count { isOwn(it.companyName) }, topBrand = top, activeDoctors = doctors,
         totalDoctors = allDoctors, ownCompanyName = ownCompany)
-    val leaders = month.filter { it.prescription.doctorName.isNotBlank() }
-        .groupBy { it.prescription.doctorName.trim().lowercase() to it.prescription.doctorSpecialty.trim().lowercase() }
+    val leaders = month.filter { DoctorGrouping.key(it.prescription.doctorName).isNotBlank() }
+        .groupBy { DoctorGrouping.key(it.prescription.doctorName) }
         .values.sortedByDescending { it.count() }
     var selectedRx by remember(company) { mutableStateOf<PrescriptionEntity?>(null) }
     var selectedMedicine by remember(company) { mutableStateOf<ScannedMedicineEntity?>(null) }
@@ -160,7 +169,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(40.dp).background(Color(0xFFEFF6FF), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Person, contentDescription = null, tint = Color(0xFF1D4ED8)) }
-                    Column { Text(group.first().prescription.doctorName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); if (group.first().prescription.doctorSpecialty.isNotBlank()) Text(group.first().prescription.doctorSpecialty, style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B)) }
+                    Column { Text(group.first().prescription.doctorName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); DoctorGrouping.specialty(group.map { it.prescription.doctorSpecialty }).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B)) } }
                 }
                 val withMeds = group.filter { it.medicines.isNotEmpty() }
                 val avg = if (withMeds.isEmpty() || ownCompany.isBlank()) "Unavailable" else String.format(java.util.Locale.US, "%.1f%%", withMeds.map { e -> e.medicines.count { isOwn(it.companyName) }.toDouble() / e.medicines.size }.average() * 100)
@@ -177,8 +186,8 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
         }
     }
     brandKey?.let { key ->
-        val matching = month.filter { e -> e.medicines.any { it.brandName == key } }
-        val matchingItems = items.count { it.brandName == key }
+        val matching = month.filter { e -> e.medicines.any { it.brandName == key && identified(it) } }
+        val matchingItems = identifiedItems.count { it.brandName == key }
         ModalBottomSheet(onDismissRequest = { brandKey = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(displayMedicineText(key), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -187,7 +196,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
                     EnterpriseStatusPill(if (med.companyName.isNullOrBlank() || ownCompany.isBlank()) "Company unavailable" else if (isOwn(med.companyName)) "Own" else "Competitor", if (isOwn(med.companyName)) Color(0xFFECFDF5) else Color(0xFFF1F5F9), if (isOwn(med.companyName)) Color(0xFF047857) else Color(0xFF475569))
                     TextButton(onClick = { selectedMedicine = med }) { Text("View MedEx catalogue") }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MetricTile("Prescriptions (30d)", "${matching.size} Rx", Modifier.weight(1f)); MetricTile("Share of medicines", String.format(java.util.Locale.US, "%.1f%%", if (items.isEmpty()) 0.0 else matchingItems * 100.0 / items.size), Modifier.weight(1f)) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MetricTile("Prescriptions (30d)", "${matching.size} Rx", Modifier.weight(1f)); MetricTile("Share of identified-company mentions", String.format(java.util.Locale.US, "%.1f%%", if (identifiedItems.isEmpty()) 0.0 else matchingItems * 100.0 / identifiedItems.size), Modifier.weight(1f)) }
                 Text("Prescribing Doctors & MPOs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 matching.groupBy { joinMeta(it.prescription.doctorName.ifBlank { "Unknown doctor" }, it.prescription.creatorName.ifBlank { "Unknown MPO" }) }.entries.sortedByDescending { it.value.size }.forEach { entry ->
                     Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -200,8 +209,8 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
         }
     }
     companyKey?.let { key ->
-        val matches = month.flatMap { e -> e.medicines.filter { it.companyName == key }.map { e.prescription.id to it.brandName } }
-        val total = items.count { !it.companyName.isNullOrBlank() }
+        val matches = month.flatMap { e -> e.medicines.filter { it.companyName.orEmpty().equals(key, ignoreCase = true) }.map { e.prescription.id to it.brandName } }
+        val total = identifiedItems.size
         val donut = shares.toDonutData()
         val sliceIndex = donut.indexOfFirst { !it.isOthers && it.name == key }
         val accent = if (sliceIndex >= 0) donutColors(donut, ownCompany)[sliceIndex] else Color(0xFF94A3B8)
@@ -273,7 +282,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
                 MetricTile("Identified Medicines", items.count().toString(), Modifier.weight(1f))
                 MetricTile("Active Doctors", doctors.toString(), Modifier.weight(1f))
             }
-            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market Share · $ownCompany: ${kpis.marketShare.percentage}%" else "Market Share: unavailable", style = MaterialTheme.typography.bodySmall)
+            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market Share · $ownCompany: ${String.format(java.util.Locale.US, "%.1f%%", kpis.marketShare.percentage)}" else "Market Share: unavailable", style = MaterialTheme.typography.bodySmall)
         } }
         MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
             Text("Most Prescribed Medicines", style = MaterialTheme.typography.titleMedium)
@@ -305,7 +314,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
                 Row(Modifier.fillMaxWidth().clickable { doctorGroup = group }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(36.dp).background(when (index) { 0 -> Color(0xFFFEF3C7); 1 -> Color(0xFFE2E8F0); 2 -> Color(0xFFFED7AA); else -> Color(0xFFF1F5F9) }, CircleShape), contentAlignment = Alignment.Center) { Text("#${index + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Column { Text(sample.doctorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold); if (sample.doctorSpecialty.isNotBlank()) Text(sample.doctorSpecialty, style = MaterialTheme.typography.bodySmall) }
+                        Column { Text(sample.doctorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold); DoctorGrouping.specialty(group.map { it.prescription.doctorSpecialty }).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) } }
                         DrillProgress(((ownAverage ?: 0.0) / 100).toFloat(), Color(0xFF2563EB))
                     }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {

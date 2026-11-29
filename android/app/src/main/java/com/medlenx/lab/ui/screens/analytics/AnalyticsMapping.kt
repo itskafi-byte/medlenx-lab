@@ -129,6 +129,8 @@ fun List<DoctorLeader>.toLeaderRows(offset: Int): List<DoctorLeaderRow> =
             ourSharePct = d.ourSharePct,
             topCompetitorSharePct = d.topCompetitorSharePct,
             otherSharePct = d.otherSharePct,
+            doctorIds = d.doctorIds,
+            groupKey = d.groupKey,
         )
     }
 

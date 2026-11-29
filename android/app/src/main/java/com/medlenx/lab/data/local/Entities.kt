@@ -655,3 +655,9 @@ data class TeamMemberCacheEntity(
     @ColumnInfo(name = "active") val active: Boolean,
     @ColumnInfo(name = "last_active_at") val lastActiveAt: Long?,
 )
+
+/** Capture-time attribution of an unsent MPO field record. */
+data class PendingFieldRoute(val company: String, val managerUid: String)
+
+/** Doctor snapshot for grouping without merging accounts or loading medicine rows. */
+data class DoctorNameSnapshot(val name: String, val specialty: String)
