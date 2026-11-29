@@ -98,10 +98,10 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
     val assigned = team.map { it.uid }.toSet()
     LaunchedEffect(assigned, selected) { if (selected.isNotBlank() && selected !in assigned) selected = "" }
     // Protect against a stale Flow emission during a scope/roster transition.
-    val events = fetched.filter { e -> e.prescription.userId == vm.uid && e.prescription.companyId == company &&
+    val auditEvents = fetched.filter { e -> e.prescription.userId == vm.uid && e.prescription.companyId == company &&
         e.prescription.managerUid == vm.uid && e.prescription.creatorUid in assigned &&
-        (selected.isBlank() || e.prescription.creatorUid == selected) && e.prescription.syncStatus == "UPLOADED" &&
-        (e.prescription.duplicateOf == null || e.prescription.duplicateApproved) }
+        (selected.isBlank() || e.prescription.creatorUid == selected) && e.prescription.syncStatus == "UPLOADED" }
+    val events = auditEvents.filter { !it.prescription.isDuplicate || it.prescription.duplicateApproved }
     val profile by remember(vm.uid) { vm.graph.profileDao.observe(vm.uid) }.collectAsState(initial = null)
     var ownCompany by remember(company) { mutableStateOf("") }
     LaunchedEffect(profile?.company, company) {
@@ -150,7 +150,7 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
             names.forEach { name -> Text(displayMedicineText(name) + "  ›", Modifier.fillMaxWidth().clickable { otherCompanies = null; companyKey = name }.padding(vertical = 8.dp)) }
         }
     } }
-    selectedRx?.takeIf { rx -> events.any { it.prescription.id == rx.id } }?.let { rx ->
+    selectedRx?.takeIf { rx -> auditEvents.any { it.prescription.id == rx.id } }?.let { rx ->
         AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selectedRx = null }, onInspect = onInspect)
     }
     selectedMedicine?.let { med -> MedexQuickInfoSheet(vm, med.medexProductId, med.brandName, med.generic) { selectedMedicine = null } }
@@ -320,8 +320,8 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
             }
         } }
         Text("Recent Prescriptions", style = MaterialTheme.typography.titleMedium)
-        if (events.isEmpty()) EnterpriseEmpty("No Recent Prescriptions", "Synced prescriptions from your team will appear here.", Icons.Filled.Description)
-        events.take(20).forEach { event -> SupervisorRxCard(event.prescription, event.medicines, ownCompany, onClick = { selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
+        if (auditEvents.isEmpty()) EnterpriseEmpty("No Recent Prescriptions", "Synced prescriptions from your team will appear here.", Icons.Filled.Description)
+        auditEvents.take(20).forEach { event -> SupervisorRxCard(event.prescription, event.medicines, ownCompany, onClick = { selectedRx = event.prescription }, onMedicine = { selectedMedicine = it }) }
         Text("Team data reflects synced results; older scans may lack capture metadata. CSV includes the last 30 days.", style = MaterialTheme.typography.bodySmall)
     }
 }

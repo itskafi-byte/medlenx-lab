@@ -72,7 +72,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
     val month = YearMonth.now(); val zone = ZoneId.systemDefault()
     val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val target = targets.firstOrNull { it.month == month.toString() }
-    val rxMonth = scans.count { it.createdAt >= from && (it.duplicateOf == null || it.duplicateApproved) }
+    val rxMonth = scans.count { it.createdAt >= from && (!it.isDuplicate || it.duplicateApproved) }
     var tab by remember(mpoUid) { mutableStateOf(initialTab) }
     var selected by remember(mpoUid) { mutableStateOf<PrescriptionEntity?>(null) }
     var meds by remember { mutableStateOf<List<ScannedMedicineEntity>>(emptyList()) }
@@ -93,7 +93,7 @@ fun MpoDetailScreen(vm: AsmDashboardViewModel, reviewVm: MpoDetailViewModel, mpo
     val todayReport = reports.firstOrNull { it.reportDate == today.toString() }
     val status = when {
         todayReport?.status in listOf("SUBMITTED", "REVIEWED") -> "DCR Sent"
-        scans.any { it.createdAt in start until end && (it.duplicateOf == null || it.duplicateApproved) } || calls.any { it.visitedAt in start until end } || pharmacies.any { it.visitedAt in start until end } -> "Active Today"
+        scans.any { it.createdAt in start until end && (!it.isDuplicate || it.duplicateApproved) } || calls.any { it.visitedAt in start until end } || pharmacies.any { it.visitedAt in start until end } -> "Active Today"
         else -> "No Activity"
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

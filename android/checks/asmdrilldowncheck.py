@@ -9,7 +9,7 @@ dash=read('ui/screens/asm/AsmDashboardScreen.kt')
 detail=read('ui/screens/asm/MpoDetailScreen.kt')
 assert 'ModalBottomSheet' in sheet and 'skipPartiallyExpanded = true' in sheet
 assert 'medicinesFor(vm.uid, rx.id)' in sheet and 'byId(it)' in sheet and 'byBrandExact(brand)' in sheet
-assert 'delete' not in sheet.lower() and 'duplicate' not in sheet.lower()
+assert 'delete' not in sheet.lower() and 'DuplicateStatusPill' in sheet
 assert 'creatorUid in assigned' in analytics and 'companyId == company' in analytics and 'managerUid == vm.uid' in analytics
 for key in ('doctorGroup', 'brandKey', 'companyKey', 'onBarClick', 'onSliceClick', 'SupervisorRxCard'): assert key in analytics
 for key in ('onAnalytics()', 'onTargets()', 'onInspectDcr(', 'panel = "stock"', 'panel = "territory"', 'creatorUid in ids', 'it.scanId == live.id'): assert key in dash

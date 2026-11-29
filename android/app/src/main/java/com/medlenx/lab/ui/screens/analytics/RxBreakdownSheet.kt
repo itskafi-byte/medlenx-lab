@@ -259,7 +259,7 @@ private fun DrawerHeader(drawer: RxAuditDrawer, onDismiss: () -> Unit, actionsEn
         DrawerTopBar(
             title = "Prescription Audit Summary — Rx #${p.rxNo}",
             subtitle = subtitle,
-            tag = if (p.duplicateOf != null && !p.duplicateApproved) {
+            tag = if (p.isDuplicate && !p.duplicateApproved) {
                 {
                     StatusPill(
                         text = "Duplicate Rx Detected",
@@ -917,7 +917,7 @@ private fun PortfolioChip(
  */
 @Composable
 private fun DuplicateNote(drawer: RxAuditDrawer, actionsEnabled: Boolean, onApprove: () -> Unit) {
-    if (drawer.prescription.duplicateOf == null || drawer.prescription.duplicateApproved) return
+    if (!drawer.prescription.isDuplicate || drawer.prescription.duplicateApproved) return
     val original = drawer.duplicateOf
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = MlxD.Space3)
@@ -927,7 +927,7 @@ private fun DuplicateNote(drawer: RxAuditDrawer, actionsEnabled: Boolean, onAppr
         Text(
             text = "Fraud alert: this prescription appears to have been scanned before. " +
                 (original?.let { "First captured as Rx #${it.rxNo}. " } ?: "The original scan is no longer available locally. ") +
-                "Excluded from local target credit until overridden. This testing override is not manager approval and does not change cloud records.",
+                "Excluded from local target credit until owner-approved. Approval of uploaded scans is queued for synchronization.",
             style = MlxType.Footnote, color = Mlx.DangerText,
         )
         DuplicateOverrideButton(enabled = actionsEnabled, onApprove = onApprove)

@@ -88,7 +88,7 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
     val allReports by reportsFlow.collectAsState(initial = emptyList())
     val allTargets by targetsFlow.collectAsState(initial = emptyList())
     val ids = team.map { it.uid }.toSet()
-    val scans = allScans.filter { it.creatorUid in ids && (it.duplicateOf == null || it.duplicateApproved) }
+    val scans = allScans.filter { it.creatorUid in ids && (!it.isDuplicate || it.duplicateApproved) }
     val calls = allCalls.filter { it.userId in ids }
     val visits = allVisits.filter { it.userId in ids }
     val reports = allReports.filter { it.userId in ids }
@@ -121,7 +121,7 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
         val own = MedicineMatcher.resolveOwnCompany(vm.graph.profileDao.current(uid)?.company)
         ownCompany = if (own.confirmed) vm.graph.database.manufacturerAliasDao().canonicalFor(own.name) ?: own.name else ""
     }
-    selectedRx?.takeIf { rx -> scans.any { it.id == rx.id } }?.let { rx -> AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selectedRx = null }, onInspect = onInspect) }
+    selectedRx?.takeIf { rx -> allScans.any { it.id == rx.id && it.creatorUid in ids } }?.let { rx -> AsmPrescriptionDetailSheet(vm, rx, ownCompany, onDismiss = { selectedRx = null }, onInspect = onInspect) }
     liveRx?.takeIf { live -> live.createdByUid in ids }?.let { scan -> AsmLivePrescriptionSheet(vm, scan, onDismiss = { liveRx = null }, onInspect = onInspect) }
     quickDrug?.let { med -> MedexQuickInfoSheet(vm, null, med.brand, med.generic) { quickDrug = null } }
     if (panel.isNotBlank()) ModalBottomSheet(onDismissRequest = { panel = "" }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -215,14 +215,14 @@ fun AsmDashboardScreen(vm: AsmDashboardViewModel, onInspect: (String) -> Unit, o
             } }
         }
         TeamFeed(feed, onScan = { live ->
-            val local = scans.firstOrNull { it.scanId == live.id && it.creatorUid == live.createdByUid }
+            val local = allScans.firstOrNull { it.creatorUid in ids && it.scanId == live.id && it.creatorUid == live.createdByUid }
             if (local != null) selectedRx = local else liveRx = live
         }, onMedicine = { quickDrug = it }, ownCompany = ownCompany)
         val points = scans.mapNotNull { rx ->
             val lat = rx.lat; val lng = rx.lng
             if (lat == null || lng == null || !lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) null
             else ScanPoint(rx.id, rx.createdAt, rx.creatorUid, rx.doctorName, rx.geoDistrict, rx.territory, lat, lng,
-                rx.territoryVerdict == "OFF_TERRITORY", rx.duplicateOf != null && !rx.duplicateApproved, rx.totalMedicines)
+                rx.territoryVerdict == "OFF_TERRITORY", rx.isDuplicate && !rx.duplicateApproved, rx.totalMedicines)
         }
         TeamMapSection(regions = emptyList(), points = points, mode = MapMode.DENSITY, onModeChange = {}, densityOnly = true)
     }

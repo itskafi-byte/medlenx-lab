@@ -147,3 +147,22 @@ test('MPO DCR may not forge review feedback or tamper with another owner', async
   await assertFails(updateDoc(dcr, { status: 'REVIEWED', asmFeedback: 'forged' }));
   await assertFails(updateDoc(ref(alice, 'dcr_reports', 'other'), { status: 'SUBMITTED' }));
 });
+
+test('duplicate scan metadata and owner approval are tightly scoped', async () => {
+  const alice = env.authenticatedContext('alice').firestore();
+  const manager = env.authenticatedContext('manager').firestore();
+  const target = ref(alice, 'team_scans', uuid);
+  const fields = { imageHash: '0123456789abcdef', contentFingerprint: 'a'.repeat(64), isDuplicate: true,
+    duplicateOfScanId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', duplicateApproved: false };
+  await assertFails(setDoc(target, { ...scan('alice', 'manager'), ...fields, isDuplicate: 'true' }));
+  await assertFails(setDoc(target, { ...scan('alice', 'manager'), ...fields, duplicateOfScanId: 'invalid' }));
+  await assertSucceeds(setDoc(target, { ...scan('alice', 'manager'), ...fields }));
+  await assertSucceeds(updateDoc(target, { duplicateApproved: true }));
+  await assertFails(updateDoc(ref(manager, 'team_scans', uuid), { duplicateApproved: false }));
+  for (const tamper of [{ createdByUid: 'bob' }, { managerUid: 'othermanager' }, { creatorRole: 'AM_ASM' },
+    { scanId: 'different' }, { medicines: [] }, { timestamp: serverTimestamp() }]) {
+    // Use a changed medicines value rather than an equal value, which Firestore does not count as a mutation.
+    if ('medicines' in tamper) tamper.medicines = [{ brand: 'forged' }];
+    await assertFails(updateDoc(target, { duplicateApproved: false, ...tamper }));
+  }
+});

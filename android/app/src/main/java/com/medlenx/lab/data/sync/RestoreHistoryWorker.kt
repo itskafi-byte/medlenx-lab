@@ -31,7 +31,10 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
         val auth = FirebaseAuth.getInstance(app)
         if (auth.currentUser?.uid != uid) return Result.success()
         return try {
-            val company = TrustedMembership.refresh(applicationContext, uid) ?: return Result.retry()
+            val initial = TrustedMembership.refreshSession(applicationContext, uid) ?: return Result.retry()
+            if (initial.role != com.medlenx.lab.data.model.UserRole.MPO) return Result.success()
+            val company = initial.companyId
+            if (auth.currentUser?.uid != uid) return Result.success()
             val db = MedLenXDatabase.get(applicationContext)
             val dao = db.prescriptionDao()
             // Existing uploads use createdByUid, not userId. Document-ID ordering
@@ -45,7 +48,9 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
                 val page = (cursor?.let { base.startAfter(it) } ?: base).get(Source.SERVER).await()
                 if (auth.currentUser?.uid != uid) return Result.success()
                 // Reverify after the network query, before writing any data locally.
-                if (TrustedMembership.refresh(applicationContext, uid) != company) return Result.retry()
+                val current = TrustedMembership.refreshSession(applicationContext, uid)
+                if (auth.currentUser?.uid != uid) return Result.success()
+                if (current?.companyId != company || current.role != com.medlenx.lab.data.model.UserRole.MPO) return Result.retry()
                 db.withTransaction {
                     check(auth.currentUser?.uid == uid)
                     for (doc in page.documents) {
@@ -55,6 +60,8 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
                         // Check ALL local scans, including pending ones, before using
                         // the restored-ID unique index. Never replace local detail/photos.
                         if (dao.countByScanId(uid, doc.id) != 0) {
+                            dao.updateCloudDuplicate(uid, company, doc.id, uid, restored.first.imageHash.orEmpty(),
+                                restored.first.contentFingerprint, restored.first.isDuplicate, restored.first.duplicateOfScanId, (doc.get("duplicateApproved") as? Boolean), false)
                             dao.updateRestoredGeo(uid, company, doc.id, restored.first.lat, restored.first.lng,
                                 restored.first.geoDistrict.takeIf { it.isNotBlank() }, restored.first.upazila.takeIf { it.isNotBlank() },
                                 restored.first.territoryVerdict.takeIf { it != "UNKNOWN" })
@@ -80,6 +87,9 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
                 if (page.documents.size < 100) break
                 cursor = page.documents.last()
             }
+            val fresh = TrustedMembership.refreshSession(applicationContext, uid)
+            if (auth.currentUser?.uid != uid || fresh?.companyId != company || fresh.role != com.medlenx.lab.data.model.UserRole.MPO) return Result.retry()
+            db.withTransaction { HistoricalDuplicateReconciler.reconcile(db, uid, company, null, uid) { auth.currentUser?.uid == uid } }
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -123,7 +133,11 @@ class RestoreHistoryWorker(context: Context, params: WorkerParameters) : Corouti
             creatorTerritory = doc.getString("creatorTerritory").orEmpty(),
             geoDistrict = doc.getString("geoDistrict").orEmpty(),
             territoryVerdict = doc.getString("territoryVerdict")?.takeIf { it in listOf("OFF_TERRITORY", "IN_TERRITORY") } ?: "UNKNOWN",
-            syncStatus = "UPLOADED", rxNo = scanId.take(8), imagePath = "", imageHash = null,
+            syncStatus = "UPLOADED", rxNo = scanId.take(8), imagePath = "", imageHash = (doc.get("imageHash") as? String)?.takeIf { it.isNotBlank() },
+            contentFingerprint = (doc.get("contentFingerprint") as? String).orEmpty(),
+            isDuplicate = (doc.get("isDuplicate") as? Boolean) == true,
+            duplicateOfScanId = (doc.get("duplicateOfScanId") as? String)?.takeIf { it.isNotBlank() },
+            duplicateApproved = (doc.get("duplicateApproved") as? Boolean) == true, duplicateApprovalPending = false,
             prescriptionDate = ScanCloudFields.restoredDate(doc),
             doctorName = doctor, doctorBmdcNo = "", doctorId = null, doctorSpecialty = specialty,
             chamber = "", district = doc.getString("geoDistrict").orEmpty(), upazila = doc.getString("upazila").orEmpty(), territory = territory, prescriptionSource = "",

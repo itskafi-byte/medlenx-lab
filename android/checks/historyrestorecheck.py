@@ -40,7 +40,7 @@ assert db.execute("SELECT count(*) FROM prescriptions WHERE scan_id='rollback'")
 assert db.execute('SELECT count(*) FROM scanned_medicines').fetchone()[0] == 1
 worker = (root/'app/src/main/java/com/medlenx/lab/data/sync/RestoreHistoryWorker.kt').read_text()
 assert '.whereEqualTo("createdByUid", uid)' in worker and '.get(Source.SERVER)' in worker
-assert 'TrustedMembership.refresh(applicationContext, uid)' in worker
+assert 'TrustedMembership.refreshSession(applicationContext, uid)' in worker and 'UserRole.MPO' in worker
 assert 'doc.metadata.hasPendingWrites()' in worker and 'dao.countByScanId(uid, doc.id)' in worker
 assert 'restoreScanId = scanId' in worker and 'syncStatus = "UPLOADED"' in worker
 assert 'withTransaction' in worker and 'dao.insertMedicines' in worker

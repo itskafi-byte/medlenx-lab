@@ -6,8 +6,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.medlenx.lab.MedLenXApp
 import com.medlenx.lab.data.local.DeletedScanTombstone
 import com.medlenx.lab.data.sync.TrustedMembership
+import com.medlenx.lab.data.sync.UploadScheduling
 
-/** Local-only actions: never claim to delete or approve a cloud copy. */
+/** Delete is local-only. Duplicate approval is queued for later owner sync. */
 object AuditActions {
     private fun requireOwner(context: Context, uid: String) {
         val app = checkNotNull(TrustedMembership.firebase(context))
@@ -37,5 +38,7 @@ object AuditActions {
             requireOwner(context, uid)
             check(db.prescriptionDao().approveDuplicateForTesting(uid, id) == 1) { "Duplicate alert is no longer available" }
         }
+        // Batch A2 will consume the pending flag; no supervisor copy can enter that queue.
+        runCatching { UploadScheduling.enqueue(context, uid) }
     }
 }

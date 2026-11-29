@@ -71,6 +71,7 @@ fun TeamFeed(feed: StateFlow<TeamFeedState>, onScan: ((TeamScan) -> Unit)? = nul
                     modifier = Modifier.fillMaxWidth().clickable { if (onScan != null) onScan(scan) else selected = scan },
                     onMedicine = onMedicine?.let { callback -> { index -> callback(scan.medicines[index]) } },
                     showChevron = onScan != null,
+                    duplicate = scan.isDuplicate, duplicateApproved = scan.duplicateApproved,
                 )
             }
         }

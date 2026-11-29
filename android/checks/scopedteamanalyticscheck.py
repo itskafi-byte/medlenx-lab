@@ -24,8 +24,8 @@ INSERT INTO prescriptions VALUES
 (9,'mgr','c','mgr','a','UPLOADED',1,1,9);
 ''')
 def ids(mpo): return [r[0] for r in db.execute(sql, {'manager':'mgr','company':'c','mpo':mpo})]
-assert ids(None) == [9,2,1]
-assert ids('a') == [9,1]
+assert ids(None) == [9,8,2,1]
+assert ids('a') == [9,8,1]
 assert ids('b') == [2]
 assert ids('gone') == [] and ids('x') == []
 print('scopedteamanalyticscheck: tenant, manager, roster, selection, sync and duplicates PASS (SQLite only)')

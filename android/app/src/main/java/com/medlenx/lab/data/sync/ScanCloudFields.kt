@@ -44,6 +44,14 @@ internal object ScanCloudFields {
         }
     }
 
+    fun duplicateMap(rx: PrescriptionEntity): Map<String, Any?> = mapOf(
+        "imageHash" to rx.imageHash.orEmpty(), "contentFingerprint" to rx.contentFingerprint,
+        "isDuplicate" to rx.isDuplicate, "duplicateOfScanId" to rx.duplicateOfScanId?.takeIf {
+            it.matches(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+        },
+        "duplicateApproved" to rx.duplicateApproved,
+    )
+
     fun medicineMap(med: ScannedMedicineEntity): Map<String, Any?> = mapOf(
         "brand" to med.brandName, "generic" to med.generic, "confidence" to med.confidenceScore,
         "company" to med.companyName.orEmpty(), "medex_product_id" to med.medexProductId,

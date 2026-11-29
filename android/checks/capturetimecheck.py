@@ -26,6 +26,7 @@ db.executemany('INSERT INTO scanned_medicines VALUES (?,?)', [(1,'Brand'),(2,'Br
 db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_of INTEGER')
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
+db.execute('ALTER TABLE prescriptions ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0')
 update = sql('updateRestoredCaptureTime')
 def correct(uid, company, scan, captured):
     return db.execute(update, dict(currentUid=uid, company=company, scanId=scan, capturedAt=ms(captured))).rowcount

@@ -39,6 +39,7 @@ db.executemany('INSERT INTO scanned_medicines VALUES (?,?)', [
 db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_of INTEGER')
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
+db.execute('ALTER TABLE prescriptions ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0')
 week = dict(currentUid='a', since=ms('2026-11-02T00:00'), until=ms('2026-11-09T00:00'))
 doctors = db.execute(query('observeDashboardTopDoctors'), week).fetchall()
 assert [(n.lower(), c) for n, c in doctors] == [('dr a',2), ('dr b',1), ('dr c',1)], doctors

@@ -103,18 +103,58 @@ suspend fun MedexDao.searchMedex(q: String, limit: Int = 24): List<MedexEntity> 
 
 @Dao
 interface PrescriptionDao {
+    /** All locally present owned hashes remain eligible; the content matcher applies its own time window. */
+    @Transaction
+    @Query("""SELECT p.* FROM prescriptions p WHERE p.user_id = :uid AND (p.creator_uid = :uid OR p.creator_uid = '')
+        AND (p.image_hash IS NOT NULL OR p.created_at >= :since OR (:prescriptionDate != '' AND p.prescription_date = :prescriptionDate))
+        ORDER BY p.created_at ASC, p.id ASC""")
+    suspend fun duplicateCandidates(uid: String, since: Long, prescriptionDate: String): List<AuditFeedEvent>
+
+    @Query("SELECT * FROM prescriptions WHERE user_id = :uid AND creator_uid = :uid AND sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND scan_id != '' ORDER BY id ASC")
+    suspend fun pendingDuplicateApprovals(uid: String): List<PrescriptionEntity>
+
+    @Query("UPDATE prescriptions SET duplicate_approval_pending = 0 WHERE user_id = :uid AND creator_uid = :uid AND company_id = :company AND id = :id AND scan_id = :scanId AND sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND duplicate_approved = :approved")
+    suspend fun finishDuplicateApproval(uid: String, company: String, id: Long, scanId: String, approved: Boolean): Int
+
+    @Query("""UPDATE prescriptions SET
+        image_hash = COALESCE(NULLIF(:imageHash, ''), image_hash),
+        content_fingerprint = CASE WHEN :fingerprint != '' THEN :fingerprint ELSE content_fingerprint END,
+        is_duplicate = CASE WHEN :isDuplicate = 1 THEN 1 ELSE is_duplicate END,
+        duplicate_of_scan_id = COALESCE(NULLIF(:originalScanId, ''), duplicate_of_scan_id),
+        duplicate_approved = CASE WHEN :supervisor = 0 AND duplicate_approval_pending = 1 OR :approved IS NULL THEN duplicate_approved ELSE :approved END,
+        duplicate_approval_pending = CASE WHEN :supervisor = 1 THEN 0 ELSE duplicate_approval_pending END
+        WHERE user_id = :uid AND company_id = :company AND scan_id = :scanId AND creator_uid = :creator AND sync_status = 'UPLOADED'""")
+    suspend fun updateCloudDuplicate(uid: String, company: String, scanId: String, creator: String,
+        imageHash: String, fingerprint: String, isDuplicate: Boolean, originalScanId: String?, approved: Boolean?, supervisor: Boolean): Int
+
+    @Transaction
+    @Query("""SELECT p.* FROM prescriptions p WHERE p.user_id = :uid AND p.company_id = :company
+        AND (:manager IS NULL OR (p.manager_uid = :manager AND p.sync_status = 'UPLOADED'))
+        AND (:owner IS NULL OR p.creator_uid = :owner OR (p.creator_uid = '' AND p.user_id = :owner))
+        ORDER BY p.created_at ASC, p.id ASC""")
+    suspend fun historicalDuplicateEvents(uid: String, company: String, manager: String?, owner: String?): List<AuditFeedEvent>
+
+    @Query("""UPDATE prescriptions SET is_duplicate = 1, duplicate_of = :originalId, duplicate_of_scan_id = :originalScanId
+        WHERE user_id = :uid AND company_id = :company AND id = :id AND is_duplicate = 0""")
+    suspend fun markHistoricalDuplicate(uid: String, company: String, id: Long, originalId: Long, originalScanId: String?): Int
+
+    @Query("SELECT * FROM prescriptions WHERE user_id = :uid AND company_id = :company AND (creator_uid = :uid OR (manager_uid = :uid AND sync_status = 'UPLOADED'))")
+    fun observeFeedDuplicateRows(uid: String, company: String): Flow<List<PrescriptionEntity>>
+
+    @Query("SELECT * FROM prescriptions WHERE user_id = :uid AND company_id = :company AND scan_id = :scanId AND creator_uid = :creator LIMIT 1")
+    suspend fun findScopedScan(uid: String, company: String, scanId: String, creator: String): PrescriptionEntity?
+
     /** Full supervisor analytics snapshot; active roster and both workspaces are mandatory. */
     @Transaction
     @Query("""SELECT p.* FROM prescriptions p WHERE p.user_id = :manager AND p.company_id = :company
         AND p.manager_uid = :manager AND p.sync_status = 'UPLOADED'
-        AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1)
         AND (:mpo IS NULL OR p.creator_uid = :mpo)
         AND EXISTS (SELECT 1 FROM team_members_cache t WHERE t.uid = p.creator_uid
             AND t.company = :company AND t.manager_uid = :manager AND t.active = 1)
         ORDER BY p.created_at DESC, p.id DESC""")
     fun observeScopedTeamAudits(manager: String, company: String, mpo: String?): Flow<List<AuditFeedEvent>>
 
-    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :uid AND (creator_uid = '' OR creator_uid = :uid) AND company_id = :company AND created_at >= :start AND created_at < :end AND (duplicate_of IS NULL OR duplicate_approved = 1)")
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :uid AND (creator_uid = '' OR creator_uid = :uid) AND company_id = :company AND created_at >= :start AND created_at < :end AND (is_duplicate = 0 OR duplicate_approved = 1)")
     fun observeFieldScanCount(uid: String, company: String, start: Long, end: Long): Flow<Int>
 
 
@@ -156,8 +196,8 @@ interface PrescriptionDao {
     @Query("UPDATE prescriptions SET image_path = :newPath WHERE image_path = :oldPath")
     suspend fun relocateLegacyImage(oldPath: String, newPath: String)
 
-    @Query("UPDATE prescriptions SET sync_status = 'UPLOADED' WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status = 'PENDING'")
-    suspend fun markUploaded(currentUid: String, id: Long, company: String, scanId: String): Int
+    @Query("UPDATE prescriptions SET sync_status = 'UPLOADED', duplicate_approval_pending = CASE WHEN duplicate_approved != :uploadedApproved THEN 1 ELSE duplicate_approval_pending END WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status = 'PENDING'")
+    suspend fun markUploaded(currentUid: String, id: Long, company: String, scanId: String, uploadedApproved: Boolean): Int
 
     /** Confirmed cleanup is device-wide, including other accounts' unsynced audits. */
     @Query("SELECT COUNT(*) FROM prescriptions WHERE sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED') OR user_id = 'legacy_user'")
@@ -187,7 +227,8 @@ interface PrescriptionDao {
     @Query("SELECT COUNT(*) FROM deleted_scan_tombstones WHERE user_id = :currentUid AND company_id = :company AND scan_id = :scanId")
     suspend fun isDeletedScan(currentUid: String, company: String, scanId: String): Int
 
-    @Query("UPDATE prescriptions SET duplicate_approved = 1 WHERE user_id = :currentUid AND id = :id AND duplicate_of IS NOT NULL AND duplicate_approved = 0")
+    /** Only the creator may queue an approval update; pulled supervisor copies never do. */
+    @Query("UPDATE prescriptions SET duplicate_approved = 1, duplicate_approval_pending = CASE WHEN sync_status = 'UPLOADED' AND creator_uid = :currentUid AND scan_id != '' THEN 1 ELSE 0 END WHERE user_id = :currentUid AND (creator_uid = :currentUid OR creator_uid = '') AND id = :id AND is_duplicate = 1 AND duplicate_approved = 0")
     suspend fun approveDuplicateForTesting(currentUid: String, id: Long): Int
 
     @Query("DELETE FROM scanned_medicines WHERE prescription_id = :id AND EXISTS (SELECT 1 FROM prescriptions p WHERE p.id = :id AND p.user_id = :currentUid)")
@@ -232,7 +273,7 @@ interface PrescriptionDao {
     @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) ORDER BY created_at DESC LIMIT :limit")
     fun observeRecent(currentUid: String, limit: Int = 10): Flow<List<PrescriptionEntity>>
 
-    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND created_at >= :start AND created_at < :end AND (duplicate_of IS NULL OR duplicate_approved = 1)")
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND (creator_uid = '' OR creator_uid = :currentUid) AND created_at >= :start AND created_at < :end AND (is_duplicate = 0 OR duplicate_approved = 1)")
     fun observeCountBetween(currentUid: String, start: Long, end: Long): Flow<Int>
 
     @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND id = :id")
@@ -290,7 +331,7 @@ interface PrescriptionDao {
         FROM prescriptions p
         LEFT JOIN doctors d ON p.doctor_id = d.id
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
         GROUP BY p.doctor_id
         HAVING rx >= :minRx
         ORDER BY rx DESC
@@ -367,7 +408,7 @@ interface PrescriptionDao {
         SELECT p.created_at AS createdAt, sm.company_name AS companyName
         FROM prescriptions p
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since
         """
     )
     suspend fun trendRows(currentUid: String, since: Long): List<TrendItemRow>
@@ -383,7 +424,7 @@ interface PrescriptionDao {
         SELECT sm.brand_name AS brand, COUNT(*) AS captured
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
         GROUP BY sm.brand_name COLLATE NOCASE
         """
     )
@@ -395,7 +436,7 @@ interface PrescriptionDao {
         SELECT TRIM(sm.brand_name) AS brand, COUNT(DISTINCT p.id) AS captured
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
           AND TRIM(sm.brand_name) != ''
         GROUP BY TRIM(sm.brand_name) COLLATE NOCASE
         """
@@ -407,7 +448,7 @@ interface PrescriptionDao {
         """
         SELECT TRIM(p.doctor_name) AS name, COUNT(*) AS count
         FROM prescriptions p
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND p.created_at < :until
           AND TRIM(IFNULL(p.doctor_name, '')) != ''
         GROUP BY TRIM(p.doctor_name) COLLATE NOCASE
         ORDER BY count DESC, name COLLATE NOCASE ASC
@@ -429,7 +470,7 @@ interface PrescriptionDao {
                IFNULL(SUM(CASE WHEN sm.company_name LIKE :ownLike THEN 1 ELSE 0 END), 0) AS ownItems
         FROM prescriptions p
         LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.district, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.district, '') != ''
         GROUP BY p.district, p.upazila
         ORDER BY items DESC
         """
@@ -864,7 +905,7 @@ interface PrescriptionDao {
     @Query("""
         WITH filtered AS (
             SELECT p.* FROM prescriptions p
-            WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+            WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since
               AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -913,7 +954,7 @@ interface PrescriptionDao {
         SELECT p.doctor_id AS doctorId, p.id AS prescriptionId,
                IFNULL(sm.company_name, '') AS company, COUNT(sm.id) AS medicineCount
         FROM prescriptions p LEFT JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since
           AND (p.doctor_id IN (:doctorIds) OR (:includeUnassigned = 1 AND p.doctor_id IS NULL))
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
@@ -930,7 +971,7 @@ interface PrescriptionDao {
 
     @Query("""
         SELECT COUNT(*) FROM (SELECT p.doctor_id FROM prescriptions p
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -948,7 +989,7 @@ interface PrescriptionDao {
         SELECT CASE WHEN TRIM(IFNULL(sm.brand_name, '')) = '' THEN 'Unidentified medicine' ELSE TRIM(sm.brand_name) END AS brand,
                IFNULL(sm.company_name, '') AS company, COUNT(*) AS count
         FROM prescriptions p JOIN scanned_medicines sm ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.doctor_id IS :doctorId AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.doctor_id IS :doctorId AND p.created_at >= :since
           AND (:specialtyFilter = '' OR p.doctor_specialty = :specialtyFilter COLLATE NOCASE)
           AND (:searchQuery = '' OR IFNULL(p.doctor_name, '') LIKE '%' || :searchQuery || '%')
           AND (:district IS NULL OR :district = '' OR p.district = :district)
@@ -1013,7 +1054,7 @@ interface PrescriptionDao {
     @Query("""
         SELECT p.doctor_specialty AS specialty, IFNULL(sm.company_name, '') AS company, COUNT(*) AS count
         FROM scanned_medicines sm INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_specialty, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_specialty, '') != ''
           AND (:district IS NULL OR :district = '' OR p.district = :district)
           AND (:territory IS NULL OR :territory = '' OR p.territory = :territory)
           AND (:specialty IS NULL OR :specialty = '' OR p.doctor_specialty = :specialty)
@@ -1163,7 +1204,7 @@ interface ProfileDao {
         """
         SELECT t.id AS targetId, t.doctor_name AS doctorName, t.specialty AS specialty,
                t.monthly_target AS monthlyTarget,
-               (SELECT COUNT(*) FROM doctor_visits v JOIN prescriptions p ON p.id = v.prescription_id AND p.user_id = v.user_id WHERE v.target_id = t.id AND v.user_id = :currentUid AND (p.duplicate_of IS NULL OR p.duplicate_approved = 1)) AS visits
+               (SELECT COUNT(*) FROM doctor_visits v JOIN prescriptions p ON p.id = v.prescription_id AND p.user_id = v.user_id WHERE v.target_id = t.id AND v.user_id = :currentUid AND (p.is_duplicate = 0 OR p.duplicate_approved = 1)) AS visits
         FROM doctor_targets t
         WHERE t.user_id = :currentUid
         ORDER BY t.doctor_name

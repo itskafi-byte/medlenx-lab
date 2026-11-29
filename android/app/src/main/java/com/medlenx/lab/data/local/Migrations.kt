@@ -33,6 +33,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 object Migrations {
 
+    /** Preserve existing local duplicate links and backfill only same-owner cloud UUIDs. */
+    val MIGRATION_19_20 = object : Migration(19, 20) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `is_duplicate` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `content_fingerprint` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `duplicate_of_scan_id` TEXT")
+            db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `duplicate_approval_pending` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE `prescriptions` SET `duplicate_of_scan_id` = (SELECT original.`scan_id` FROM `prescriptions` AS original WHERE original.`id` = `prescriptions`.`duplicate_of` AND original.`user_id` = `prescriptions`.`user_id` AND TRIM(original.`scan_id`) != '') WHERE `duplicate_of` IS NOT NULL")
+            db.execSQL("UPDATE `prescriptions` SET `is_duplicate` = 1 WHERE `duplicate_of` IS NOT NULL OR `duplicate_of_scan_id` IS NOT NULL")
+        }
+    }
+
     /** Add field-work storage without modifying previous migrations or the FTS index. */
     val MIGRATION_18_19 = object : Migration(18, 19) {
         override fun migrate(db: SupportSQLiteDatabase) {

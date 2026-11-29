@@ -148,6 +148,22 @@ class ScanRepository(
         return if (inserted != -1L) inserted else doctorDao.idFor(uid, key)
     }
 
+    /** Scoped to the signed-in MPO's own local records; no remote reads or writes. */
+    suspend fun findLocalDuplicate(uid: String, draft: PrescriptionFingerprint.Scan, hash: String?): PrescriptionEntity? {
+        val candidates = prescriptionDao.duplicateCandidates(uid, draft.createdAt - 7L * 24 * 60 * 60 * 1000, draft.prescriptionDate.orEmpty())
+        var original = DuplicateDetector.find(draft, hash, candidates)
+        val visited = mutableSetOf<Long>()
+        while (true) {
+            val child = original ?: break
+            val parentId = child.duplicateOf ?: break
+            if (!visited.add(child.id)) break
+            val parent = prescriptionDao.byId(uid, parentId) ?: break
+            if (parent.creatorUid.isNotBlank() && parent.creatorUid != uid) break
+            original = parent
+        }
+        return original
+    }
+
     /**
      * Persists a verified prescription with its itemised medicines.
      *
@@ -168,6 +184,7 @@ class ScanRepository(
         ownCompany: String?,
         expectedUid: String,
         enriched: List<EnrichedMedicine> = emptyList(),
+        expectedDuplicateId: Long? = null,
     ): Long {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
             ?: throw IllegalStateException("Sign in before saving a prescription")
@@ -177,8 +194,18 @@ class ScanRepository(
         val captureMember = TrustedMembership.cachedSnapshot(context, uid)?.takeIf { it.companyId == stampedCompany }
         val savedId = database.withTransaction {
             check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "The signed-in user changed; capture the prescription again" }
+            val prepared = DuplicateDetector.draft(uid, prescription, result, enriched)
+            val original = findLocalDuplicate(uid, prepared, prescription.imageHash)
+            check(original?.id == expectedDuplicateId) { "Duplicate match changed. Review the updated warning before saving." }
             val id = prescriptionDao.insert(
                 prescription.copy(
+                    contentFingerprint = PrescriptionFingerprint.digest(prepared),
+                    isDuplicate = original != null,
+                    duplicateOf = original?.id,
+                    duplicateOfScanId = original?.duplicateOfScanId?.takeIf { it.isNotBlank() }
+                        ?: original?.scanId?.takeIf { it.isNotBlank() },
+                    duplicateApproved = false,
+                    duplicateApprovalPending = false,
                     userId = uid,
                     scanId = java.util.UUID.randomUUID().toString(),
                     companyId = stampedCompany,

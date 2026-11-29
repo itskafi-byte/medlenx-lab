@@ -53,6 +53,6 @@ for s in ['ScanCloudFields::medicineMap', 'ScanCloudFields.timestamp', 'firestor
 for s in ['ScanCloudFields.ids', 'ScanCloudFields.restoredDate', 'updateRestoredProductId', 'updateRestoredPrescriptionDate']:
     assert s in restore
 assert "resource.data.createdByUid == request.auth.uid" in rules
-assert "affectedKeys().hasOnly(['prescription_date', 'prescription_date_raw', 'medex_product_ids'])" in rules
+assert "affectedKeys().hasOnly(['prescription_date', 'prescription_date_raw', 'medex_product_ids', 'duplicateApproved'])" in rules
 assert "!('medex_product_ids' in resource.data)" in rules and 'allow delete: if false' in rules
 print('hybridresiliencecheck: SQLite isolation/idempotency and static gesture/SDK/cloud rules PASS')

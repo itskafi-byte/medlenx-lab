@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.room.withTransaction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
@@ -38,6 +39,8 @@ import com.medlenx.lab.data.model.MedexProduct
 import com.medlenx.lab.data.model.VlScanResult
 import com.medlenx.lab.data.repo.MedicineEnricher
 import com.medlenx.lab.data.repo.MedicineNameSanitizer
+import com.medlenx.lab.data.repo.PrescriptionFingerprint
+import com.medlenx.lab.data.repo.DuplicateDetector
 import com.medlenx.lab.data.model.UserRole
 import com.medlenx.lab.data.repo.MedicineMatcher
 import com.medlenx.lab.data.repo.Intelligence
@@ -50,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -97,10 +101,18 @@ data class ScanUiState(
     val receipt: SavedReceipt? = null,
     val savedPrescriptionId: Long? = null,
     val capturedBitmap: Bitmap? = null,
+    val duplicateMatch: PrescriptionEntity? = null,
+    val duplicateChecking: Boolean = false,
+    val duplicateCheckError: String? = null,
     val queuedId: Long? = null,
 
     /** True when the current capture is parked in the offline queue awaiting a replay. */
     val parked: Boolean = false,
+)
+
+private data class DuplicateReviewSnapshot(
+    val phase: ScanPhase, val doctor: String, val prescriptionDate: String,
+    val medicines: List<PrescriptionFingerprint.Medicine>, val bitmap: Bitmap?, val revision: Int,
 )
 
 /**
@@ -172,6 +184,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     /** True while a save round-trip is in flight, so a second tap cannot double-insert. */
     private var scanJob: Job? = null
     private var geoJob: Job? = null
+    private var duplicateReviewRevision by mutableIntStateOf(0)
     private var geoRevision = 0
     private var manualGeoRevision = 0
     private val manuallyEditedGeo = mutableSetOf<String>()
@@ -182,14 +195,34 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Rx numbers this scan duplicates, for the audit drawer's fraud note.
      *
-     * Empty for a first-time capture. Populated from the perceptual-hash guard, so
-     * the note only appears when the same physical Rx really has been scanned before.
+     * Empty for a first-time capture. A visual or content match is a review signal,
+     * not proof that the physical prescription is identical.
      */
     var duplicateOfRxIds by mutableStateOf<List<String>>(emptyList())
         private set
 
     init {
         targetPrefs.registerOnSharedPreferenceChangeListener(targetListener)
+        viewModelScope.launch {
+            snapshotFlow {
+                DuplicateReviewSnapshot(state.phase, state.doctor.name, state.doctor.prescriptionDate,
+                    state.cards.map { PrescriptionFingerprint.Medicine(it.brand, it.ingredient, it.medexProductId.orEmpty()) },
+                    state.capturedBitmap, duplicateReviewRevision)
+            }.distinctUntilChanged().collectLatest { snapshot ->
+                if (snapshot.phase !in listOf(ScanPhase.VerifyDoctor, ScanPhase.VerifyMedicines, ScanPhase.VerifyGps)) return@collectLatest
+                state = state.copy(duplicateChecking = true, duplicateMatch = null, duplicateCheckError = null)
+                try {
+                    val hash = withContext(Dispatchers.Default) { snapshot.bitmap?.let { PHash.compute(it) }.orEmpty() }
+                    check(hash.isNotBlank()) { "Could not check the image for duplicates." }
+                    val draft = PrescriptionFingerprint.Scan("__new_capture__", currentUid, snapshot.doctor, snapshot.medicines,
+                        System.currentTimeMillis(), snapshot.prescriptionDate.trim().takeIf { it.isNotEmpty() })
+                    val match = scanRepository.findLocalDuplicate(currentUid, draft, hash)
+                    check(FirebaseAuth.getInstance().currentUser?.uid == currentUid) { "Account changed." }
+                    state = state.copy(duplicateChecking = false, duplicateMatch = match, duplicateCheckError = null)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { state = state.copy(duplicateChecking = false, duplicateMatch = null, duplicateCheckError = e.message ?: "Duplicate check failed.") }
+            }
+        }
         viewModelScope.launch { prescriptionDao.observeRecent(currentUid, 4).collect { recentCaptures = it } }
         viewModelScope.launch { prescriptionDao.observePendingUploads(currentUid).collect { pendingUploads = it } }
         viewModelScope.launch { prescriptionDao.observeClaimableAudits(currentUid).collect { claimableAudits = it } }
@@ -1096,6 +1129,12 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (saving) return
+        if (state.duplicateChecking || state.duplicateCheckError != null) {
+            state = state.copy(error = "Wait for the duplicate check to complete before saving.")
+            return
+        }
+        val reviewedDuplicateId = state.duplicateMatch?.id
+        val reviewedDuplicateRxNo = state.duplicateMatch?.rxNo
         state = state.copy(error = null)
         // Captured up front: the coroutine below must not read mutable Compose state
         // after `state` has been reassigned.
@@ -1129,7 +1168,6 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     orientedBitmap?.let { PHash.compute(it) }.orEmpty()
                 }
                 check(hash.isNotBlank()) { "Could not hash the prescription image. Return to the photo and try again." }
-                val match = findDuplicate(hash)
                 val repId = profile?.employeeId?.takeIf { it.isNotBlank() } ?: DEFAULT_MR_ID
                 val savedPrescriptionId = scanRepository.saveVerified(
                     prescription = PrescriptionEntity(
@@ -1149,7 +1187,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         // passing the real values keeps the entity self-consistent.
                         totalMedicines = corrected.medicines.size,
                         mrId = repId,
-                        duplicateOf = match?.id,
+                        duplicateOf = null,
                         geoDistrict = geo.pinnedDistrict,
                         territoryVerdict = if (geo.offTerritory) "OFF_TERRITORY" else if (geo.verdictReason == "Within assigned territory") "IN_TERRITORY" else "UNKNOWN",
                         offTerritory = geo.offTerritory,
@@ -1163,6 +1201,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     ownCompany = MedicineMatcher.resolveOwnCompany(profile?.company).name,
                     expectedUid = currentUid,
                     enriched = audit,
+                    expectedDuplicateId = reviewedDuplicateId,
                 )
                 // Keep the queue until the verified transaction succeeds. If removal
                 // fails, retain the row rather than misreporting the committed save.
@@ -1173,7 +1212,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     catch (_: Exception) { false }
                 } else false
                 val rxNo = "RX-$savedPrescriptionId"
-                duplicateOfRxIds = match?.let { listOf(it.rxNo) } ?: emptyList()
+                duplicateOfRxIds = reviewedDuplicateRxNo?.let { listOf(it) }.orEmpty()
                 state = state.copy(
                     phase = ScanPhase.Saved,
                     queuedId = if (removedQueue) null else queuedId,
@@ -1193,27 +1232,10 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 state = state.copy(
                     error = e.message ?: "Could not save the prescription",
                 )
+                duplicateReviewRevision++
             }
             saving = false
         }
-    }
-
-    /**
-     * Port of `find_duplicate_prescription`: the *closest* stored hash within
-     * [RxAudit.DUPLICATE_THRESHOLD] bits, earliest row winning a tie.
-     */
-    private suspend fun findDuplicate(hash: String): PrescriptionHashRow? {
-        var best: PrescriptionHashRow? = null
-        var bestDistance = Int.MAX_VALUE
-        for (row in prescriptionDao.hashRows(currentUid)) {
-            val other = row.imageHash ?: continue
-            val distance = PHash.hammingDistance(hash, other) ?: continue
-            if (distance <= RxAudit.DUPLICATE_THRESHOLD && distance < bestDistance) {
-                best = row
-                bestDistance = distance
-            }
-        }
-        return best
     }
 
     /** Resets to the empty state so the rep can capture the next prescription. */

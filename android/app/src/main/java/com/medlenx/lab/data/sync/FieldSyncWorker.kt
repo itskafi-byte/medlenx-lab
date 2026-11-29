@@ -265,6 +265,8 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             if (rxDao.isDeletedScan(uid, company, doc.id) != 0) return@pages
             val parsed = RestoreHistoryWorker.parse(doc, uid, company, creator) ?: return@pages
             if (rxDao.countByScanId(uid, doc.id) != 0) {
+                rxDao.updateCloudDuplicate(uid, company, doc.id, creator, parsed.first.imageHash.orEmpty(),
+                    parsed.first.contentFingerprint, parsed.first.isDuplicate, parsed.first.duplicateOfScanId, (doc.get("duplicateApproved") as? Boolean), true)
                 rxDao.updateRestoredGeo(uid, company, doc.id, parsed.first.lat, parsed.first.lng,
                     parsed.first.geoDistrict.takeIf { it.isNotBlank() }, parsed.first.upazila.takeIf { it.isNotBlank() },
                     parsed.first.territoryVerdict.takeIf { it != "UNKNOWN" })
@@ -284,6 +286,10 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     companyName = original?.let { db.manufacturerAliasDao().canonicalFor(it) ?: it })
             })
         }
+        val freshScanMember = TrustedMembership.refreshSession(applicationContext, uid)
+        if (auth.currentUser?.uid != uid || freshScanMember?.companyId != company || freshScanMember.role != UserRole.AM_ASM)
+            throw CancellationException("membership changed")
+        db.withTransaction { HistoricalDuplicateReconciler.reconcile(db, uid, company, uid, null) { auth.currentUser?.uid == uid } }
         pages("dcr_reports", "managerUid") { doc ->
             val mpo = doc.text("mpoUid"); if (mpo.isBlank()) return@pages
             val old = dao.reportByCloud(company, doc.id)

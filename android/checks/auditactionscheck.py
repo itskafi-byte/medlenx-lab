@@ -29,12 +29,20 @@ db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAU
 migration = (root/'data/local/Migrations.kt').read_text().split('val MIGRATION_12_13',1)[1].split('/**',1)[0]
 for stmt in re.findall(r'db\.execSQL\("([^"]+)"\)', migration): db.execute(stmt)
 assert db.execute('SELECT duplicate_approved FROM prescriptions').fetchall() == [(0,), (0,), (0,)]
+db.execute("ALTER TABLE prescriptions ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'LOCAL_ONLY'")
+block20 = (root/'data/local/Migrations.kt').read_text().split('val MIGRATION_19_20',1)[1].split('\n    }',1)[0]
+for stmt in re.findall(r'db\.execSQL\("([^"\n]+)"\)', block20): db.execute(stmt)
+db.execute("UPDATE prescriptions SET creator_uid='alice', sync_status='UPLOADED' WHERE id=2")
 params = dict(currentUid='alice',start=0,end=10,since=0,until=10)
 assert db.execute(sql('observeCountBetween'),params).fetchone()[0] == 1
 assert db.execute(sql('observeBrandCapturedRows'),params).fetchall() == [('Brand',1)]
 assert db.execute(sql('doctorTargetRows'),params).fetchone()[-1] == 1
 assert db.execute(sql('approveDuplicateForTesting'),dict(currentUid='bob',id=2)).rowcount == 0
 assert db.execute(sql('approveDuplicateForTesting'),dict(currentUid='alice',id=2)).rowcount == 1
+assert db.execute('SELECT duplicate_approval_pending FROM prescriptions WHERE id=2').fetchone() == (1,)
+db.execute("INSERT INTO prescriptions(id,user_id,company_id,scan_id,creator_uid,duplicate_of,sync_status) VALUES(4,'alice','co','supervisor-copy','bob',1,'UPLOADED')")
+assert db.execute(sql('approveDuplicateForTesting'),dict(currentUid='alice',id=4)).rowcount == 0
+assert db.execute('SELECT duplicate_approval_pending FROM prescriptions WHERE id=4').fetchone() == (0,)
 assert db.execute(sql('observeCountBetween'),params).fetchone()[0] == 2
 assert db.execute(sql('observeBrandCapturedRows'),params).fetchall() == [('Brand',2)]
 assert db.execute(sql('doctorTargetRows'),params).fetchone()[-1] == 2

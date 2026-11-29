@@ -94,10 +94,10 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             "creatorTerritory" to rx.creatorTerritory,
                             "captureTimestamp" to Timestamp(Date(rx.createdAt)),
                             "timestamp" to FieldValue.serverTimestamp(),
-                        ) + ScanCloudFields.geoMap(rx)).await()
+                        ) + ScanCloudFields.geoMap(rx) + ScanCloudFields.duplicateMap(rx)).await()
                     }
                     if (auth.currentUser?.uid != uid) return Result.success()
-                    dao.markUploaded(uid, rx.id, rx.companyId, rx.scanId)
+                    dao.markUploaded(uid, rx.id, rx.companyId, rx.scanId, if (existing.exists()) existing.getBoolean("duplicateApproved") == true else rx.duplicateApproved)
                     if (!existing.exists()) dao.markMetadataSynced(uid, rx.companyId, rx.id, rx.scanId)
                 } catch (e: FirebaseFirestoreException) {
                     if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
@@ -105,6 +105,37 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     dao.markRejected(uid, rx.id, rx.companyId, rx.scanId)
                     rejected = true
                 }
+            }
+            // Approval writes are owner-only and mutate no attribution or scan content.
+            val approvalRejections = applicationContext.getSharedPreferences("duplicate_approval_rejections", Context.MODE_PRIVATE)
+            for (rx in dao.pendingDuplicateApprovals(uid)) {
+                val rejectionKey = UserCaptureFiles.key(uid + "|" + rx.companyId + "|" + rx.scanId)
+                if (approvalRejections.getBoolean(rejectionKey, false)) continue
+                if (auth.currentUser?.uid != uid) return Result.success()
+                val verified = TrustedMembership.refreshSession(applicationContext, uid)
+                if (auth.currentUser?.uid != uid) return Result.success()
+                if (verified?.role != UserRole.MPO || !verified.active || verified.companyId != company) return Result.retry()
+                if (rx.companyId != company) continue // Never reroute a capture to a different tenant.
+                try {
+                    firestore.collection("companies").document(rx.companyId).collection("team_scans").document(rx.scanId)
+                        .update("duplicateApproved", rx.duplicateApproved).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                    // Preserve the unacknowledged Room marker; persist a per-row denial
+                    // separately so periodic work does not retry a permanent rejection.
+                    if (auth.currentUser?.uid != uid) return Result.success()
+                    val fresh = TrustedMembership.refreshSession(applicationContext, uid)
+                    if (auth.currentUser?.uid != uid) return Result.success()
+                    if (fresh?.role != UserRole.MPO || !fresh.active || fresh.companyId != company) return Result.retry()
+                    check(approvalRejections.edit().putBoolean(rejectionKey, true).commit()) { "Could not persist approval rejection" }
+                    rejected = true
+                    continue
+                }
+                if (auth.currentUser?.uid != uid) return Result.success()
+                val fresh = TrustedMembership.refreshSession(applicationContext, uid)
+                if (auth.currentUser?.uid != uid) return Result.success()
+                if (fresh?.role != UserRole.MPO || !fresh.active || fresh.companyId != company) return Result.retry()
+                dao.finishDuplicateApproval(uid, company, rx.id, rx.scanId, rx.duplicateApproved)
             }
             // Backfill previously uploaded scans that still have original local detail.
             // Transactions add missing metadata only; attribution and medicine rows stay immutable.

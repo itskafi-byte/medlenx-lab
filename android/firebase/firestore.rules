@@ -121,7 +121,8 @@ service cloud.firestore {
           'scanId', 'doctorName', 'doctorSpecialty', 'territory', 'medicines',
           'scannedBy', 'createdByUid', 'timestamp', 'captureTimestamp',
           'prescription_date', 'prescription_date_raw', 'creatorRole', 'managerUid', 'creatorName', 'creatorTerritory',
-          'lat', 'lng', 'geoDistrict', 'upazila', 'territoryVerdict'
+          'lat', 'lng', 'geoDistrict', 'upazila', 'territoryVerdict',
+          'imageHash', 'contentFingerprint', 'isDuplicate', 'duplicateOfScanId', 'duplicateApproved'
         ])
         && request.resource.data.keys().hasAll([
           'scanId', 'doctorName', 'doctorSpecialty', 'territory', 'medicines', 'scannedBy',
@@ -150,13 +151,20 @@ service cloud.firestore {
         && (!('prescription_date' in request.resource.data) || request.resource.data.prescription_date == null || request.resource.data.prescription_date is timestamp)
         && (!('prescription_date_raw' in request.resource.data) || request.resource.data.prescription_date_raw == null ||
             (request.resource.data.prescription_date_raw is string && request.resource.data.prescription_date_raw.size() <= 1000))
+        && (!('imageHash' in request.resource.data) || (request.resource.data.imageHash is string && request.resource.data.imageHash.size() <= 128))
+        && (!('contentFingerprint' in request.resource.data) || (request.resource.data.contentFingerprint is string && request.resource.data.contentFingerprint.size() <= 128))
+        && (!('isDuplicate' in request.resource.data) || request.resource.data.isDuplicate is bool)
+        && (!('duplicateOfScanId' in request.resource.data) || request.resource.data.duplicateOfScanId == null ||
+            (request.resource.data.duplicateOfScanId is string && request.resource.data.duplicateOfScanId.matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")))
+        && (!('duplicateApproved' in request.resource.data) || request.resource.data.duplicateApproved is bool)
         && request.resource.data.timestamp == request.time;
       allow update: if isMpo(companyId) && resource.data.createdByUid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prescription_date', 'prescription_date_raw', 'medex_product_ids'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prescription_date', 'prescription_date_raw', 'medex_product_ids', 'duplicateApproved'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['prescription_date']) ||
             ((!('prescription_date' in resource.data) || resource.data.prescription_date == null) && request.resource.data.prescription_date is timestamp))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['prescription_date_raw']) ||
             ((!('prescription_date_raw' in resource.data) || resource.data.prescription_date_raw == null) && request.resource.data.prescription_date_raw is string && request.resource.data.prescription_date_raw.size() <= 1000))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['duplicateApproved']) || request.resource.data.duplicateApproved is bool)
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['medex_product_ids']) ||
             ((!('medex_product_ids' in resource.data) || resource.data.medex_product_ids == null) && request.resource.data.medex_product_ids is string && request.resource.data.medex_product_ids.size() <= 32000));
       allow delete: if false;

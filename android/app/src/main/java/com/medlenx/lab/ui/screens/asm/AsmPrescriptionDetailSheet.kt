@@ -80,6 +80,7 @@ fun SupervisorRxCard(rx: PrescriptionEntity, meds: List<ScannedMedicineEntity>, 
                 meds.take(5).forEach { med -> MedicineChip(med.brandName.ifBlank { med.generic.ifBlank { "Unidentified" } }, ownCompany.isNotBlank() && MedicineMatcher.sameCompany(med.companyName, ownCompany), onClick = { onMedicine(med) }) }
                 if (meds.size > 5) MedicineChip("+${meds.size - 5} more", more = true)
             }
+            if (rx.isDuplicate) DuplicateStatusPill(rx.duplicateApproved)
             EnterpriseStatusPill(verdict(rx.territoryVerdict), when (rx.territoryVerdict) { "IN_TERRITORY" -> Color(0xFFDCFCE7); "OFF_TERRITORY" -> Color(0xFFFEE2E2); else -> Color(0xFFF1F5F9) }, Color(0xFF334155))
         }
     }
@@ -90,12 +91,22 @@ fun SupervisorRxCard(rx: PrescriptionEntity, meds: List<ScannedMedicineEntity>, 
 fun AsmPrescriptionDetailSheet(vm: AsmDashboardViewModel, rx: PrescriptionEntity, ownCompany: String,
                                onDismiss: () -> Unit, onInspect: (String) -> Unit) {
     var meds by remember(rx.id) { mutableStateOf<List<ScannedMedicineEntity>>(emptyList()) }
+    var original by remember(rx.id, rx.duplicateOfScanId) { mutableStateOf<PrescriptionEntity?>(null) }
+    LaunchedEffect(rx.id, rx.duplicateOfScanId) {
+        original = rx.duplicateOfScanId?.let { vm.graph.database.prescriptionDao().findScopedScan(vm.uid, rx.companyId, it, rx.creatorUid) }
+    }
     var drug by remember(rx.id) { mutableStateOf<ScannedMedicineEntity?>(null) }
     LaunchedEffect(rx.id, vm.uid) { meds = vm.graph.database.prescriptionDao().medicinesFor(vm.uid, rx.id) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(rx.doctorName.ifBlank { "Unknown doctor" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (rx.doctorSpecialty.isNotBlank()) Text(rx.doctorSpecialty, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF64748B))
+            if (rx.isDuplicate) {
+                DuplicateStatusPill(rx.duplicateApproved)
+                Text((if (rx.duplicateApproved) "Owner-approved duplicate." else "Unapproved duplicate; excluded from credit.") +
+                    (original?.let { " Earlier scan: ${dateTime(it.createdAt)}." } ?: ""),
+                    Modifier.fillMaxWidth().background(Color(0xFFFFF7ED), RoundedCornerShape(10.dp)).padding(10.dp), style = MaterialTheme.typography.bodySmall)
+            }
             val pillColor = when (rx.territoryVerdict) { "IN_TERRITORY" -> Color(0xFFDCFCE7); "OFF_TERRITORY" -> Color(0xFFFEE2E2); else -> Color(0xFFF1F5F9) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(dateTime(rx.createdAt), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -188,4 +199,9 @@ fun AsmLivePrescriptionSheet(vm: AsmDashboardViewModel, scan: com.medlenx.lab.da
         }
     }
     drug?.let { MedexQuickInfoSheet(vm, null, it.brand, it.generic) { drug = null } }
+}
+
+@Composable
+private fun DuplicateStatusPill(approved: Boolean) {
+    EnterpriseStatusPill(if (approved) "Duplicate · Approved" else "Duplicate", if (approved) Color(0xFFF1F5F9) else Color(0xFFFFEDD5), if (approved) Color(0xFF475569) else Color(0xFF9A3412))
 }

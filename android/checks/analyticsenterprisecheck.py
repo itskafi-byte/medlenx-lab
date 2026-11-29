@@ -35,6 +35,7 @@ INSERT INTO scanned_medicines VALUES
 db.execute("ALTER TABLE prescriptions ADD COLUMN creator_uid TEXT NOT NULL DEFAULT ''")
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_of INTEGER')
 db.execute('ALTER TABLE prescriptions ADD COLUMN duplicate_approved INTEGER NOT NULL DEFAULT 0')
+db.execute('ALTER TABLE prescriptions ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0')
 args = dict(currentUid='alice', since=0, ownLike='%Own%', ownCompany='Own', limit=10, offset=0,
             district=None, territory=None, specialty=None, mrId=None, source=None, searchQuery='', specialtyFilter='', sortMode='DEFEND')
 leaders = db.execute(query('doctorLeaderRows'), args).fetchall()
@@ -102,7 +103,7 @@ assert all(r[8] is None for r in db.execute(query('doctorLeaderRows'), dict(args
 
 
 # A flagged scan stays in audit history, but not leaderboard totals or drill-down.
-db.execute('UPDATE prescriptions SET duplicate_of=1 WHERE id=4')
+db.execute('UPDATE prescriptions SET duplicate_of=1, is_duplicate=1 WHERE id=4')
 unapproved = {r[0]:r for r in db.execute(query('doctorLeaderRows'), args)}
 assert unapproved['Low conversion'][5] == 1
 assert db.execute(query('doctorLeaderMedicines'), drill).fetchall() == [('Brand B','Other',1), ('Unidentified medicine','Owned Other',1)]

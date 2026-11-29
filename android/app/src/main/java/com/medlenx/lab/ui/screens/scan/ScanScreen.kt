@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -81,6 +84,19 @@ fun ScanScreen(
     // The shell already reserves the status and app-bar height.
     val topInset = 0.dp
 
+    var confirmationMatch by remember { mutableStateOf<com.medlenx.lab.data.local.PrescriptionEntity?>(null) }
+    confirmationMatch?.let { match ->
+        AlertDialog(
+            onDismissRequest = { confirmationMatch = null },
+            title = { Text("Possible duplicate") },
+            text = { Text("${match.doctorName} · ${match.rxNo}. Continue saving? This scan will be excluded from local credit until approved.") },
+            confirmButton = { TextButton(onClick = {
+                confirmationMatch = null
+                if (!state.duplicateChecking && state.duplicateCheckError == null && state.duplicateMatch?.id == match.id) vm.save()
+            }) { Text("Proceed") } },
+            dismissButton = { TextButton(onClick = { confirmationMatch = null }) { Text("Cancel") } },
+        )
+    }
     var cameraOpen by remember { mutableStateOf(false) }
     var cameraUid by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingGalleryUid by rememberSaveable { mutableStateOf<String?>(null) }
@@ -176,7 +192,9 @@ fun ScanScreen(
             modifier = modifier.padding(top = topInset),
         )
 
-        ScanPhase.VerifyDoctor -> VerifyDoctorSection(
+        ScanPhase.VerifyDoctor -> Column(modifier.fillMaxSize().padding(top = topInset)) {
+            DuplicateReviewBanner(state)
+            VerifyDoctorSection(
             doctor = state.doctor,
             specialties = vm.specialties(),
             districts = vm.districtNames(),
@@ -190,10 +208,13 @@ fun ScanScreen(
             medicineCount = state.cards.size,
             imageUri = state.imageUri,
             transform = transform,
-            modifier = modifier.padding(top = topInset),
-        )
+            modifier = Modifier.weight(1f),
+            )
+        }
 
-        ScanPhase.VerifyMedicines -> VerifyMedicinesSection(
+        ScanPhase.VerifyMedicines -> Column(modifier.fillMaxSize().padding(top = topInset)) {
+            DuplicateReviewBanner(state)
+            VerifyMedicinesSection(
             cards = state.cards,
             onBrandChange = vm::onBrandChange,
             onDosageChange = vm::onDosageChange,
@@ -215,12 +236,14 @@ fun ScanScreen(
             // Same resolution the view model used for the picks, so the notice and the
             // picks cannot disagree about whether the company was configured.
             ownCompanyAssumed = !MedicineMatcher.resolveOwnCompany(vm.officerProfile?.company).confirmed,
-            modifier = modifier.padding(top = topInset),
-        )
+            modifier = Modifier.weight(1f),
+            )
+        }
 
         ScanPhase.VerifyGps -> Column(
             modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         ) {
+            DuplicateReviewBanner(state)
             // Surfaces a failed save in place, so the officer can retry instead of
             // losing the verified prescription.
             state.error?.let {
@@ -248,7 +271,7 @@ fun ScanScreen(
                 },
                 onCaptureGps = { pinGpsWithPermission() },
                 onBack = vm::backToMedicines,
-                onSave = vm::save,
+                onSave = { if (state.duplicateMatch != null) confirmationMatch = state.duplicateMatch else vm.save() },
                 saving = vm.saving,
             )
         }
@@ -491,5 +514,22 @@ private fun VerificationArea(state: ScanUiState) {
         }
 
         else -> Unit
+    }
+}
+
+/** A warning is advisory, not an assertion of fraud; officers can return or proceed. */
+@Composable
+private fun DuplicateReviewBanner(state: ScanUiState) {
+    val match = state.duplicateMatch
+    if (!state.duplicateChecking && state.duplicateCheckError == null && match == null) return
+    MlxCard(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), background = Mlx.Warn50, borderColor = Mlx.Warn200) {
+        if (state.duplicateChecking) Text("Checking for earlier prescriptions…", style = MlxType.BodySmall)
+        else if (state.duplicateCheckError != null) Text("Duplicate check unavailable: ${state.duplicateCheckError}", style = MlxType.BodySmall)
+        else if (match != null) {
+            Text("Duplicate Prescription Detected", style = MlxType.CardTitle, color = Mlx.Text900)
+            val whenCaptured = java.time.Instant.ofEpochMilli(match.createdAt).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, h:mm a", java.util.Locale.US))
+            Text("Possible match: ${match.rxNo.ifBlank { "earlier scan" }} · ${match.doctorName.ifBlank { "Unknown doctor" }} · $whenCaptured. Go back to cancel, or continue if this is intentional. It will be excluded from local credit until approved.", style = MlxType.BodySmall)
+        }
     }
 }

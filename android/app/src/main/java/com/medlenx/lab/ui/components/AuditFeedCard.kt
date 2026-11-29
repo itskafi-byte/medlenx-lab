@@ -32,7 +32,7 @@ data class AuditMedicineChip(val label: String, val isOwnBrand: Boolean = false)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuditFeedCard(doctor: String, time: String, medicines: List<AuditMedicineChip>, modifier: Modifier = Modifier,
-    attribution: String? = null, officerAvatarId: String? = null, fallbackName: String? = null, onMedicine: ((Int) -> Unit)? = null, showChevron: Boolean = false) {
+    attribution: String? = null, officerAvatarId: String? = null, fallbackName: String? = null, onMedicine: ((Int) -> Unit)? = null, showChevron: Boolean = false, duplicate: Boolean = false, duplicateApproved: Boolean = false) {
     Column(modifier.fillMaxWidth().background(Mlx.Surface, MlxShape.Medium)
         .border(1.dp, Mlx.Brand200, MlxShape.Medium).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -49,6 +49,7 @@ fun AuditFeedCard(doctor: String, time: String, medicines: List<AuditMedicineChi
             if (showChevron) EnterpriseStatusPill("${medicines.size} Meds", androidx.compose.ui.graphics.Color(0xFFF1F5F9), androidx.compose.ui.graphics.Color(0xFF475569))
             if (showChevron) Icon(Icons.Filled.ChevronRight, contentDescription = "Inspect prescription")
         }
+        if (duplicate) EnterpriseStatusPill(if (duplicateApproved) "Duplicate · Approved" else "Duplicate", if (duplicateApproved) androidx.compose.ui.graphics.Color(0xFFF1F5F9) else androidx.compose.ui.graphics.Color(0xFFFFEDD5), if (duplicateApproved) androidx.compose.ui.graphics.Color(0xFF475569) else androidx.compose.ui.graphics.Color(0xFF9A3412))
         if (medicines.isEmpty()) Text("No medicines recorded", style = MlxType.Meta, color = Mlx.Text500)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             medicines.forEachIndexed { index, medicine ->
