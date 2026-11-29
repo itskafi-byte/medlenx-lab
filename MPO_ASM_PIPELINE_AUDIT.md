@@ -1,0 +1,24 @@
+# MPO / AM-ASM pipeline audit (partial; static inspection)
+
+This is **not an end-to-end validation** and is not a claim that the duplicate or location epic is complete. No Android build, device, emulator or live Firestore was used. Findings are from source inspection; the reported scans and their causes could not be inspected.
+
+## Changes in this patch
+
+- The VL prompt and parser remove separate leading dosage-form tokens from the displayed brand; raw OCR remains in `rawText`. Enrichment, manual MedEx verification, autocomplete and catalogue search use the sanitized lookup key. Edited rows are sanitized on save. Existing OCR values in stored rows are not rewritten.
+- Save hashes the oriented bitmap used in review and reports a failure rather than silently saving a null hash. Existing hashes made from unrotated gallery files may not match the new oriented hashes. Detection remains at save time and is pHash-only; it is **not** the requested hybrid engine or pre-save warning.
+- Location comparison and address resolution prefer the current verified MPO membership territory, with the last verified capture snapshot and local profile as fallbacks. Membership updates trigger re-verification. An absent fix or insufficient location evidence remains unknown; no location is invented. Whether this resolves the reported Redmi scans requires device testing.
+
+## Confirmed remaining defects and limits
+
+1. `ScanViewModel.findDuplicate` uses only pHash and runs during save. There is no doctor/medicine content fingerprint, 7-day fuzzy comparison, pre-save duplicate warning, or deterministic earliest-original cross-device link. Re-photographs can still evade it.
+2. `ScanCloudFields`, `UploadScanWorker` and `TeamFeedRepository` do not carry duplicate/approval metadata. `RestoreHistoryWorker.parse` restores `duplicateOf = null`; `FieldSyncWorker` uses that parser for supervisor copies. Consequently a local unapproved duplicate may count on another device. Existing cloud scans cannot be correctly reconciled from an approval state that was never uploaded. There is no v20 migration or rules change in this partial patch.
+3. `observeScopedTeamAudits` excludes known unapproved duplicates before the analytics screen sees them; therefore those excluded rows cannot also appear in Recent Prescriptions for audit review. Supervisor dashboard filters exclude known unapproved rows, but missing cloud metadata makes those exclusions insufficient.
+4. The supervisor leaderboard groups by both normalized doctor name and specialty, so blank and populated specialties can split one doctor. The brand bar percentages use the top-eight total, whereas company share uses identified-company items and the medicine drill-down uses all items; they need an explicitly unified denominator before the requested parity is achieved.
+5. An MPO record captured under a previous manager can remain pending yet be skipped after reassignment; the current pending-field sign-out guard can still block. Do not delete the record or silently redirect it.
+6. `TeamFeedRepository` is limited to 30 newest documents and only shows fields present in the feed. Live cards cannot reliably identify historical duplicate approval without the missing protocol. A GPS fix, permissions, geocoder availability, and trusted territory data are device/deployment dependent. `geoMap` sends paired valid coordinates and only known verdicts, and supervisor history parses those same fields; this is not evidence that a particular capture had them.
+7. `saveVerified` stores the reviewed `med.genericName` rather than the enrichment-only fallback generic, so a blank generic can remain blank in Room/cloud. Automatically persisting an unconfirmed fuzzy match could misattribute a drug and needs explicit ambiguity/confirmation handling. MedEx matching already has a bounded fuzzy fallback, but ambiguous 1–2 character drug-name changes can be clinically different products. The requested Cipricin/Ciplocin behavior has not been validated or changed; it must not be silently treated as a certain clinical match.
+8. Targets, DCRs, feedback, call/visit sync, refresh completion feedback, and every export/graph were not fully audited or device-tested in this partial pass. Firestore rules/emulator cases for duplicate metadata remain outstanding.
+
+## Next steps before claiming this epic complete
+
+Design and review v20 duplicate fields and migration, server validation and immutable identity constraints, owner approval synchronization, legacy behavior, paginated reconciliation and tombstone handling together. Test false-positive/override cases and lossless sync/restore on emulator and on devices before deploying rules. Separately complete the workflow, sign-out and analytics audit. No existing Firestore records should be seeded or modified as part of testing without explicit authorization.

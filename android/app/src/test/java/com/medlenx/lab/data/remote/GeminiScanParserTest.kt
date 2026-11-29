@@ -15,6 +15,12 @@ class GeminiScanParserTest {
         }
     }
 
+    @Test fun removesDosagePrefixButKeepsRawOcr() {
+        val med = GeminiScanParser.parse(json, response.replace("Napa", "Fab Diamicron MR")).medicines.single()
+        assertEquals("Diamicron MR", med.brandName)
+        assertEquals("Fab Diamicron MR", med.rawText)
+    }
+
     @Test fun preservesBackticksInsideJsonStrings() {
         val quotedTicks = response.replace("Napa", "Napa ``` note")
         assertEquals("Napa ``` note", GeminiScanParser.parse(json, "```json\n$quotedTicks\n```").medicines.single().brandName)

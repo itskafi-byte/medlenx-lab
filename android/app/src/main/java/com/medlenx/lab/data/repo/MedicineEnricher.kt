@@ -51,7 +51,9 @@ object MedicineEnricher {
         preferredId: String?,
     ): EnrichedMedicine {
         val form = m.type.ifBlank { m.form }
-        val match = index.match(m.brandName, m.strength, form)
+        // The original OCR stays in rawText; only the lookup key is sanitized.
+        val cleanBrand = MedicineNameSanitizer.cleanBrand(m.brandName)
+        val match = index.match(cleanBrand, m.strength, form)
         val variants = match.variants
         val pick = if (preferredId != null) {
             checkNotNull(index.productById(preferredId)) { "Selected catalogue product is no longer available" }
@@ -91,13 +93,13 @@ object MedicineEnricher {
         val trips = Compliance.tripsLookup(regulatory, generic, ingredient)
         val dgdaStatus = Intelligence.dgdaCheck(
             dgda = regulatory.dgda,
-            brand = m.brandName,
+            brand = cleanBrand,
             generic = generic,
             company = resolvedCompany,
         )
         val substitution = Intelligence.genericSubstitution(
             data = regulatory,
-            detectedBrand = m.brandName,
+            detectedBrand = cleanBrand,
             detectedCompany = resolvedCompany,
             detectedGeneric = generic,
             detectedStrength = m.strength,
@@ -109,7 +111,7 @@ object MedicineEnricher {
 
         return EnrichedMedicine(
             lineNumber = lineNumber,
-            brandName = m.brandName,
+            brandName = cleanBrand,
             genericName = m.genericName.ifBlank { pick?.generic.orEmpty() },
             rawText = m.rawText,
             form = m.form,

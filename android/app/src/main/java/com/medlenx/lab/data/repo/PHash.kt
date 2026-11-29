@@ -35,18 +35,19 @@ object PHash {
     private const val IMG_SIZE = 32
 
     /**
-     * 16-hex-char perceptual digest, or "" on any failure - a scan must never fail
-     * because hashing did.
+     * 16-hex-char perceptual digest, or "" on failure. Callers decide whether
+     * to block saving; a blank hash must not be mistaken for a verified match.
      */
     fun compute(file: File): String = runCatching {
         val scaled = decodeScaled(file) ?: return@runCatching ""
-        // decodeScaled() hands us a bitmap we own, and grayscale() reads every pixel
-        // eagerly, so it can go straight back to the pool.
-        val gray = grayscale(scaled)
-        scaled.recycle()
+        try { compute(scaled) } finally { scaled.recycle() }
+    }.getOrDefault("")
 
-        // Separable 2D DCT: every row first (index = vertical position, value =
-        // horizontal frequency), then every column of that result.
+    /** Hash the already-oriented review bitmap; the caller retains ownership. */
+    fun compute(source: Bitmap): String = runCatching {
+        val scaled = if (source.width == IMG_SIZE && source.height == IMG_SIZE) source
+            else Bitmap.createScaledBitmap(source, IMG_SIZE, IMG_SIZE, true)
+        val gray = try { grayscale(scaled) } finally { if (scaled !== source) scaled.recycle() }
         val rowDct = Array(IMG_SIZE) { y -> dct1d(gray[y]) }
         val colDct = Array(IMG_SIZE) { k ->
             dct1d(DoubleArray(IMG_SIZE) { i -> rowDct[i][k] })

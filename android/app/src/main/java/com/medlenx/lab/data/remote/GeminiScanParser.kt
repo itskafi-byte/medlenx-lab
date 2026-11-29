@@ -1,5 +1,6 @@
 package com.medlenx.lab.data.remote
 
+import com.medlenx.lab.data.repo.MedicineNameSanitizer
 import com.medlenx.lab.data.model.VlDoctor
 import com.medlenx.lab.data.model.VlMedicine
 import com.medlenx.lab.data.model.VlPatientInfo
@@ -48,7 +49,7 @@ internal object GeminiScanParser {
             }
             val frequency = textField("frequency")
             val duration = textField("duration")
-            VlMedicine(brandName = brand.content, rawText = brand.content, form = textField("form"),
+            VlMedicine(brandName = MedicineNameSanitizer.cleanBrand(brand.content), rawText = brand.content, form = textField("form"),
                 strength = textField("strength"), frequency = listOf(frequency, duration).filter { it.isNotBlank() }.joinToString("; "), confidence = score)
         }
         return VlScanResult(doctor = json.decodeFromJsonElement(VlDoctor.serializer(), doc),

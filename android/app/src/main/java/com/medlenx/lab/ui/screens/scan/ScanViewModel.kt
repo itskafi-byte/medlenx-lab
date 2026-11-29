@@ -37,6 +37,8 @@ import com.medlenx.lab.data.model.MatchType
 import com.medlenx.lab.data.model.MedexProduct
 import com.medlenx.lab.data.model.VlScanResult
 import com.medlenx.lab.data.repo.MedicineEnricher
+import com.medlenx.lab.data.repo.MedicineNameSanitizer
+import com.medlenx.lab.data.model.UserRole
 import com.medlenx.lab.data.repo.MedicineMatcher
 import com.medlenx.lab.data.repo.Intelligence
 import com.medlenx.lab.data.repo.PHash
@@ -263,6 +265,12 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             app.graph.profileDao.observe(currentUid).collect {
                 officerProfile = it
                 if (state.geo.lat != null) autoGps() else reverify(null)
+            }
+        }
+        viewModelScope.launch {
+            deviceState.memberSession.collect {
+                geoRevision++ // Discard a verdict computed for an earlier membership.
+                reverify(null)
             }
         }
         viewModelScope.launch {
@@ -637,7 +645,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             val card = cards.getOrNull(index) ?: return@mapIndexed med
             val shown = med.toCardData()
             med.copy(
-                brandName = if (card.brand != shown.brand) card.brand else med.brandName,
+                brandName = MedicineNameSanitizer.cleanBrand(if (card.brand != shown.brand) card.brand else med.brandName),
                 dosageNormalized = if (card.dosage != shown.dosage) {
                     card.dosage
                 } else {
@@ -794,7 +802,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val outcome = runCatching {
-                val m = catalogue.match(brand, card.strength, card.type)
+                val m = catalogue.match(MedicineNameSanitizer.cleanBrand(brand), card.strength, card.type)
                 m to catalogue.pickVariant(m.variants, card.strength, card.type)
             }.getOrNull()
             // Bound to locals rather than relying on a smart cast that has to hold
@@ -966,7 +974,8 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshSuggestions(index: Int, brand: String) {
         suggestionJob?.cancel()
-        val q = brand.trim()
+        val input = brand.trim()
+        val q = MedicineNameSanitizer.cleanBrand(input)
         if (q.length < 2) {
             state = state.copy(brandSuggestions = emptyList())
             return
@@ -998,7 +1007,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             // Drop stale results: if the officer has typed since this lookup began,
             // a newer one is already in flight and this list is out of date.
             if (!isActive) return@launch
-            if (state.cards.getOrNull(index)?.brand?.trim() == q) {
+            if (state.cards.getOrNull(index)?.brand?.trim() == input) {
                 state = state.copy(brandSuggestions = matches)
             }
         }
@@ -1093,6 +1102,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         val doctor = state.doctor
         val geo = state.geo
         val imageFile = state.imageFile
+        val orientedBitmap = state.capturedBitmap
         val profile = officerProfile
         val cards = state.cards
         saving = true
@@ -1113,13 +1123,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         preferredIds = cards.map { it.medexProductId },
                     )
                 state = state.copy(enriched = audit)
-                // Null when the image cannot be decoded. The web skips the guard for
-                // a missing hash rather than guessing, and so does this.
-                val hash = imageFile?.let { file ->
-                    withContext(Dispatchers.IO) { PHash.compute(file) }
-                        .takeIf { it.isNotBlank() }
+                // Use the oriented bitmap seen by the officer, including gallery EXIF rotation.
+                // Do not silently save a scan whose image could not be hashed.
+                val hash = withContext(Dispatchers.Default) {
+                    orientedBitmap?.let { PHash.compute(it) }.orEmpty()
                 }
-                val match = hash?.let { findDuplicate(it) }
+                check(hash.isNotBlank()) { "Could not hash the prescription image. Return to the photo and try again." }
+                val match = findDuplicate(hash)
                 val repId = profile?.employeeId?.takeIf { it.isNotBlank() } ?: DEFAULT_MR_ID
                 val savedPrescriptionId = scanRepository.saveVerified(
                     prescription = PrescriptionEntity(
@@ -1211,6 +1221,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanAnother() { clear() }
 
+    /** Prefer the server-verified membership snapshot for attribution, not editable profile defaults. */
+    private fun assignedTerritory(): String {
+        val member = deviceState.memberSession.value?.takeIf { it.uid == currentUid && it.active && it.role == UserRole.MPO }
+            ?: TrustedMembership.cachedSnapshot(getApplication(), currentUid)?.takeIf { it.role == UserRole.MPO }
+        return member?.territory?.takeIf { it.isNotBlank() } ?: officerProfile?.territory.orEmpty()
+    }
+
     /** Automatic detection prefers photo metadata; manual refresh always requests a fresh fix. */
     fun autoGps(file: File? = state.imageFile) = requestGps(file, force = false)
     fun pinGps() = requestGps(state.imageFile, force = true)
@@ -1227,7 +1244,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 if (force) state = state.copy(geo = state.geo.copy(resolutionWarning = "Fresh location unavailable — check permission and GPS, then try again"))
                 return@launch
             }
-            val resolved = locationRepository.resolveAddressFromGps(fix, networkObserver.isConnected(), officerProfile?.territory.orEmpty())
+            val resolved = locationRepository.resolveAddressFromGps(fix, networkObserver.isConnected(), assignedTerritory())
             if (FirebaseAuth.getInstance().currentUser?.uid != currentUid || state.imageFile != file) return@launch
             val geo = state.geo
             val forceAllowed = force && manualGeoRevision == revisionAtStart
@@ -1274,7 +1291,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         val revision = geoRevision
         if (geo.lat == null && geo.district.isBlank() && geo.territory.isBlank()) return
         val verdict = locationRepository.verdict(
-            officerTerritory = officerProfile?.territory.orEmpty(),
+            officerTerritory = assignedTerritory(),
             scanTerritory = geo.territory,
             scanDistrict = geo.district,
             fix = fix ?: geo.lat?.let { lat -> geo.lng?.let { GpsFix(lat, it, geo.pinSource ?: GpsSource.Device) } },

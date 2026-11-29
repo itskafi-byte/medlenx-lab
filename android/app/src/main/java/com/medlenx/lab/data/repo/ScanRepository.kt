@@ -270,7 +270,7 @@ class ScanRepository(
 
     fun recentPrescriptions(currentUid: String, limit: Int = 10) = prescriptionDao.observeRecent(currentUid, limit)
 
-    suspend fun searchCatalogue(query: String, limit: Int = 24) = medexDao.searchMedex(query, limit)
+    suspend fun searchCatalogue(query: String, limit: Int = 24) = medexDao.searchMedex(MedicineNameSanitizer.cleanBrand(query), limit)
 
     /**
      * The MedEx matcher index, built once and cached for the process lifetime.
