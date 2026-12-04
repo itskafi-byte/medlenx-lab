@@ -542,7 +542,12 @@ fun MedLenXShell(
                             if (scanVm.state.savedPrescriptionId == id) { scanVm.clear(); navController.popBackStack() }
                         } } },
                         onApprove = { s.savedPrescriptionId?.let { id -> runAuditAction(id, false) {} } },
-                        approvalSyncPending = savedAudit?.let { it.creatorUid == scanVm.currentUid && it.duplicateApprovalPending } == true,
+                        approvalSyncPending = savedAudit?.let {
+                            it.userId == scanVm.currentUid && it.creatorUid == scanVm.currentUid &&
+                                it.syncStatus == "UPLOADED" && it.scanId.isNotBlank() && it.duplicateApprovalPending
+                        } == true,
+                        approvalSyncBusy = settingsVm.retrySyncBusy,
+                        approvalSyncMessage = settingsVm.approvalRetryMessage,
                         onRetryApprovalSync = settingsVm::retryApprovalSync,
                         onPitchCard = { med ->
                             val sub = med.substitution

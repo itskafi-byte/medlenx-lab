@@ -113,6 +113,12 @@ interface PrescriptionDao {
     @Query("SELECT * FROM prescriptions WHERE user_id = :uid AND creator_uid = :uid AND sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND scan_id != '' ORDER BY id ASC")
     suspend fun pendingDuplicateApprovals(uid: String): List<PrescriptionEntity>
 
+    @Query("SELECT * FROM prescriptions WHERE user_id = :uid AND creator_uid = :uid AND sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND scan_id != '' ORDER BY id ASC")
+    fun observePendingDuplicateApprovals(uid: String): Flow<List<PrescriptionEntity>>
+
+    @Query("UPDATE prescriptions SET duplicate_approval_pending = 0 WHERE user_id = :uid AND sync_status != 'UPLOADED' AND duplicate_approval_pending = 1")
+    suspend fun clearNonUploadedApprovalPending(uid: String): Int
+
     @Query("UPDATE prescriptions SET duplicate_approval_pending = 0 WHERE user_id = :uid AND creator_uid = :uid AND company_id = :company AND id = :id AND scan_id = :scanId AND sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND duplicate_approved = :approved")
     suspend fun finishDuplicateApproval(uid: String, company: String, id: Long, scanId: String, approved: Boolean): Int
 
@@ -122,7 +128,7 @@ interface PrescriptionDao {
         is_duplicate = CASE WHEN :isDuplicate = 1 THEN 1 ELSE is_duplicate END,
         duplicate_of_scan_id = COALESCE(NULLIF(:originalScanId, ''), duplicate_of_scan_id),
         duplicate_approved = CASE WHEN :supervisor = 0 AND duplicate_approval_pending = 1 OR :approved IS NULL THEN duplicate_approved ELSE :approved END,
-        duplicate_approval_pending = CASE WHEN :supervisor = 1 THEN 0 ELSE duplicate_approval_pending END
+        duplicate_approval_pending = CASE WHEN :supervisor = 1 OR (:approved IS NOT NULL AND duplicate_approved = :approved) THEN 0 ELSE duplicate_approval_pending END
         WHERE user_id = :uid AND company_id = :company AND scan_id = :scanId AND creator_uid = :creator AND sync_status = 'UPLOADED'""")
     suspend fun updateCloudDuplicate(uid: String, company: String, scanId: String, creator: String,
         imageHash: String, fingerprint: String, isDuplicate: Boolean, originalScanId: String?, approved: Boolean?, supervisor: Boolean): Int
@@ -196,15 +202,21 @@ interface PrescriptionDao {
     @Query("UPDATE prescriptions SET image_path = :newPath WHERE image_path = :oldPath")
     suspend fun relocateLegacyImage(oldPath: String, newPath: String)
 
-    @Query("UPDATE prescriptions SET sync_status = 'UPLOADED', duplicate_approval_pending = CASE WHEN duplicate_approved != :uploadedApproved THEN 1 ELSE duplicate_approval_pending END WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status = 'PENDING'")
+    @Query("UPDATE prescriptions SET sync_status = 'UPLOADED', duplicate_approval_pending = CASE WHEN duplicate_approved != :uploadedApproved THEN 1 ELSE 0 END WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status IN ('PENDING', 'FAILED_REJECTED')")
     suspend fun markUploaded(currentUid: String, id: Long, company: String, scanId: String, uploadedApproved: Boolean): Int
 
-    /** Confirmed cleanup is device-wide, including other accounts' unsynced audits. */
-    @Query("SELECT COUNT(*) FROM prescriptions WHERE sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED') OR user_id = 'legacy_user'")
-    fun observeTrappedCount(): Flow<Int>
+    /** Strictly scoped to the active account + legacy_user; never counts or exposes other signed-in accounts. */
+    @Query("SELECT * FROM prescriptions WHERE (user_id = :currentUid AND (sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED') OR (sync_status = 'UPLOADED' AND duplicate_approval_pending = 1 AND creator_uid = :currentUid AND scan_id != ''))) OR (user_id = 'legacy_user' AND sync_status != 'UPLOADED') ORDER BY id")
+    fun observeScopedLocalAudits(currentUid: String): Flow<List<PrescriptionEntity>>
 
-    @Query("SELECT * FROM prescriptions WHERE sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED') OR user_id = 'legacy_user' ORDER BY id")
-    suspend fun trappedAudits(): List<PrescriptionEntity>
+    @Query("SELECT * FROM prescriptions WHERE (user_id = :currentUid AND sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED')) OR (user_id = 'legacy_user' AND sync_status != 'UPLOADED') ORDER BY id")
+    suspend fun scopedNonUploadedAudits(currentUid: String): List<PrescriptionEntity>
+
+    @Query("SELECT COUNT(*) FROM prescriptions WHERE (user_id = :currentUid AND sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED')) OR (user_id = 'legacy_user' AND sync_status != 'UPLOADED')")
+    fun observeTrappedCount(currentUid: String): Flow<Int>
+
+    @Query("SELECT * FROM prescriptions WHERE (user_id = :currentUid AND sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED')) OR (user_id = 'legacy_user' AND sync_status != 'UPLOADED') ORDER BY id")
+    suspend fun trappedAudits(currentUid: String): List<PrescriptionEntity>
 
     @Query("DELETE FROM scanned_medicines WHERE prescription_id IN (:ids)")
     suspend fun deleteMedicinesForAudits(ids: List<Long>)
@@ -212,14 +224,21 @@ interface PrescriptionDao {
     @Query("DELETE FROM doctor_visits WHERE prescription_id IN (:ids)")
     suspend fun deleteVisitsForAudits(ids: List<Long>)
 
-    @Query("DELETE FROM prescriptions WHERE id IN (:ids) AND (sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED') OR user_id = 'legacy_user')")
-    suspend fun deleteTrappedAudits(ids: List<Long>): Int
+    @Query("DELETE FROM prescriptions WHERE id IN (:ids) AND ((user_id = :currentUid AND sync_status IN ('LOCAL_ONLY', 'PENDING', 'FAILED_REJECTED')) OR (user_id = 'legacy_user' AND sync_status != 'UPLOADED'))")
+    suspend fun deleteTrappedAudits(currentUid: String, ids: List<Long>): Int
 
     @Query("SELECT image_path FROM prescriptions WHERE image_path != ''")
     suspend fun allReferencedImagePaths(): List<String>
 
-    @Query("UPDATE prescriptions SET sync_status = 'FAILED_REJECTED' WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status = 'PENDING'")
+    @Query("UPDATE prescriptions SET sync_status = 'FAILED_REJECTED', duplicate_approval_pending = 0 WHERE id = :id AND user_id = :currentUid AND company_id = :company AND scan_id = :scanId AND sync_status = 'PENDING'")
     suspend fun markRejected(currentUid: String, id: Long, company: String, scanId: String): Int
+
+    /** Repair missing routing snapshot or retry a transient rejection for the signed-in owner's own scan only. */
+    @Query("UPDATE prescriptions SET company_id = :company, manager_uid = :manager, creator_uid = CASE WHEN creator_uid = '' THEN :currentUid ELSE creator_uid END, creator_name = CASE WHEN creator_name = '' THEN :creatorName ELSE creator_name END, creator_territory = CASE WHEN creator_territory = '' THEN :creatorTerritory ELSE creator_territory END, scan_id = :scanId, sync_status = 'PENDING', duplicate_approval_pending = 0 WHERE id = :id AND user_id = :currentUid AND user_id != 'legacy_user' AND (creator_uid = '' OR creator_uid = :currentUid) AND restore_scan_id IS NULL AND (company_id = '' OR company_id = :company) AND (manager_uid = '' OR manager_uid = :manager) AND sync_status IN ('PENDING', 'FAILED_REJECTED')")
+    suspend fun repairOrResetOwnedScan(currentUid: String, id: Long, company: String, manager: String, creatorName: String, creatorTerritory: String, scanId: String): Int
+
+    @Query("SELECT * FROM prescriptions WHERE user_id = :currentUid AND user_id != 'legacy_user' AND (creator_uid = '' OR creator_uid = :currentUid) AND restore_scan_id IS NULL AND sync_status IN ('PENDING', 'FAILED_REJECTED') ORDER BY id ASC")
+    suspend fun syncCandidates(currentUid: String): List<PrescriptionEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addDeletedScanTombstone(tombstone: DeletedScanTombstone)
@@ -264,8 +283,8 @@ interface PrescriptionDao {
     @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND company_id = '' AND sync_status IN ('LOCAL_ONLY', 'PENDING')")
     fun observeClaimableAudits(currentUid: String): Flow<Int>
 
-    @Query("UPDATE prescriptions SET company_id = :company, sync_status = 'PENDING', scan_id = CASE WHEN scan_id = '' THEN :newScanId ELSE scan_id END WHERE id = :id AND user_id = :currentUid AND company_id = '' AND sync_status IN ('LOCAL_ONLY', 'PENDING')")
-    suspend fun assignAudit(currentUid: String, id: Long, company: String, newScanId: String): Int
+    @Query("UPDATE prescriptions SET company_id = :company, manager_uid = CASE WHEN manager_uid = '' THEN :managerUid ELSE manager_uid END, creator_uid = CASE WHEN creator_uid = '' THEN :currentUid ELSE creator_uid END, creator_name = CASE WHEN creator_name = '' THEN :creatorName ELSE creator_name END, creator_territory = CASE WHEN creator_territory = '' THEN :creatorTerritory ELSE creator_territory END, sync_status = CASE WHEN TRIM(:managerUid) = '' AND TRIM(manager_uid) = '' THEN 'LOCAL_ONLY' ELSE 'PENDING' END, scan_id = CASE WHEN scan_id = '' THEN :newScanId ELSE scan_id END WHERE id = :id AND user_id = :currentUid AND company_id = '' AND sync_status IN ('LOCAL_ONLY', 'PENDING')")
+    suspend fun assignAudit(currentUid: String, id: Long, company: String, managerUid: String, creatorName: String, creatorTerritory: String, newScanId: String): Int
 
     @Query("SELECT COUNT(*) FROM prescriptions WHERE user_id = :currentUid AND sync_status = 'PENDING' AND company_id = ''")
     fun observeUnroutableUploads(currentUid: String): Flow<Int>
@@ -1401,6 +1420,16 @@ interface FieldWorkDao {
     @Upsert suspend fun saveMeeting(row: TeamMeetingEntity): Long
     @Query("SELECT * FROM team_members_cache WHERE uid = :mpo AND company = :company AND manager_uid = :manager AND active = 1 LIMIT 1")
     suspend fun assignedMember(manager: String, company: String, mpo: String): TeamMemberCacheEntity?
+    @Query("SELECT * FROM team_members_cache WHERE uid = :uid AND active = 1 ORDER BY last_active_at DESC")
+    suspend fun cachedMembersForUid(uid: String): List<TeamMemberCacheEntity>
+    @Query("SELECT * FROM team_members_cache WHERE uid = :uid AND active = 1 ORDER BY last_active_at DESC")
+    fun observeCachedMembersForUid(uid: String): Flow<List<TeamMemberCacheEntity>>
+    @Query("SELECT * FROM doctor_visits WHERE user_id = :uid AND prescription_id = 0 AND sync_status IN ('PENDING', 'FAILED_REJECTED') ORDER BY id")
+    suspend fun mpoSyncCandidateCalls(uid: String): List<DoctorVisitEntity>
+    @Query("SELECT * FROM pharmacy_visits WHERE user_id = :uid AND sync_status IN ('PENDING', 'FAILED_REJECTED') ORDER BY id")
+    suspend fun mpoSyncCandidatePharmacies(uid: String): List<PharmacyVisitEntity>
+    @Query("SELECT * FROM daily_call_reports WHERE user_id = :uid AND status != 'REVIEWED' AND sync_status IN ('PENDING', 'FAILED_REJECTED') ORDER BY id")
+    suspend fun mpoSyncCandidateReports(uid: String): List<DailyCallReportEntity>
     @Upsert suspend fun saveTeamMember(row: TeamMemberCacheEntity)
     @Upsert suspend fun saveTeamMembers(rows: List<TeamMemberCacheEntity>)
     @Query("DELETE FROM team_members_cache WHERE company = :company AND manager_uid = :manager")

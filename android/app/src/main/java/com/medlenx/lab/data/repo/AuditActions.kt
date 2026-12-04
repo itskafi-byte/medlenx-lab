@@ -34,11 +34,18 @@ object AuditActions {
     suspend fun approve(context: Context, uid: String, id: Long) {
         requireOwner(context, uid)
         val db = (context.applicationContext as MedLenXApp).graph.database
+        val dao = db.prescriptionDao()
+        var needsApprovalSync = false
         db.withTransaction {
             requireOwner(context, uid)
-            check(db.prescriptionDao().approveDuplicateForTesting(uid, id) == 1) { "Duplicate alert is no longer available" }
+            val rx = checkNotNull(dao.byId(uid, id)) { "Duplicate alert is no longer available" }
+            check(rx.creatorUid.isBlank() || rx.creatorUid == uid) { "Only the original owner can approve this duplicate" }
+            check(dao.approveDuplicateForTesting(uid, id) == 1) { "Duplicate alert is no longer available" }
+            val updated = dao.byId(uid, id)
+            needsApprovalSync = updated?.syncStatus == "UPLOADED" && updated.duplicateApprovalPending && updated.scanId.isNotBlank()
         }
-        // Batch A2 will consume the pending flag; no supervisor copy can enter that queue.
-        runCatching { UploadScheduling.enqueue(context, uid) }
+        if (needsApprovalSync) {
+            runCatching { UploadScheduling.enqueue(context, uid) }
+        }
     }
 }

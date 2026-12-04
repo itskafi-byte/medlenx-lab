@@ -32,7 +32,10 @@ import com.medlenx.lab.data.sync.UploadScheduling
 import com.medlenx.lab.data.sync.TrustedMembership
 import com.medlenx.lab.data.model.UserRole
 import com.medlenx.lab.data.repo.FieldRouting
+import com.medlenx.lab.data.repo.MpoSyncRecovery
+import com.medlenx.lab.data.repo.ScopedTrappedSummary
 import com.medlenx.lab.data.model.BdLocations
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
@@ -154,32 +157,183 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         private set
     var approvalRetryMessage by mutableStateOf<String?>(null)
         private set
+    var retrySyncBusy by mutableStateOf(false)
+        private set
+    var pendingApprovalCount by mutableStateOf(0)
+        private set
     var rejectedApprovals by mutableStateOf(0)
+        private set
+    var trappedSummary by mutableStateOf(ScopedTrappedSummary())
         private set
 
     private suspend fun refreshRejectedApprovals() {
+        if (currentUid.isBlank() || currentUid == "legacy_user") {
+            pendingApprovalCount = 0
+            rejectedApprovals = 0
+            return
+        }
         val prefs = app.getSharedPreferences("duplicate_approval_rejections", Context.MODE_PRIVATE)
-        rejectedApprovals = app.graph.database.prescriptionDao().pendingDuplicateApprovals(currentUid).count { rx ->
+        val rows = app.graph.database.prescriptionDao().pendingDuplicateApprovals(currentUid)
+        pendingApprovalCount = rows.size
+        rejectedApprovals = rows.count { rx ->
             prefs.getBoolean(UserCaptureFiles.key(currentUid + "|" + rx.companyId + "|" + rx.scanId), false)
         }
     }
 
-    /** Explicitly retry only this signed-in owner's previously rejected approvals. */
+    /**
+     * Full end-to-end sync & reconciliation retry for the active MPO:
+     * 1) Refresh TrustedMembership from server.
+     * 2) Clear device-local approval-rejection markers for activeUid and reset retryable
+     *    FAILED_REJECTED / blank-snapshot owned records.
+     * 3) Trigger expedited one-time runs of UploadScanWorker and FieldSyncWorker.
+     * 4) Observe completion and report actionable status feedback.
+     */
     fun retryApprovalSync() {
+        if (retrySyncBusy) return
+        retrySyncBusy = true
+        approvalRetryMessage = "Syncing..."
         viewModelScope.launch {
             try {
-                check(currentUid.isNotBlank() && FirebaseAuth.getInstance().currentUser?.uid == currentUid)
-                val rows = app.graph.database.prescriptionDao().pendingDuplicateApprovals(currentUid)
+                check(currentUid.isNotBlank() && currentUid != "legacy_user" && FirebaseAuth.getInstance().currentUser?.uid == currentUid)
+                if (!app.graph.networkObserver.isConnected()) {
+                    approvalRetryMessage = "Offline — reconnect to the internet and tap Retry Sync."
+                    return@launch
+                }
+                val db = app.graph.database
+                val rxDao = db.prescriptionDao()
+                rxDao.clearNonUploadedApprovalPending(currentUid)
+
+                val verified = try {
+                    TrustedMembership.refreshSession(app, currentUid)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    approvalRetryMessage = "Offline — could not reach server to verify membership."
+                    return@launch
+                }
+                if (FirebaseAuth.getInstance().currentUser?.uid != currentUid) return@launch
+                if (verified == null || !verified.active) {
+                    approvalRetryMessage = "Permission denied by server rules — active company membership required."
+                    return@launch
+                }
+                if (verified.role == UserRole.MPO && verified.managerUid.isNullOrBlank()) {
+                    approvalRetryMessage = "No manager assigned — ask your company administrator to assign a supervisor."
+                    return@launch
+                }
+
+                // Clear all approval-rejection suppression markers for activeUid.
                 val prefs = app.getSharedPreferences("duplicate_approval_rejections", Context.MODE_PRIVATE)
+                val prefix = UserCaptureFiles.key(currentUid + "|")
                 val edit = prefs.edit()
-                rows.forEach { rx -> edit.remove(UserCaptureFiles.key(currentUid + "|" + rx.companyId + "|" + rx.scanId)) }
+                prefs.all.keys.filter { it.startsWith(prefix) }.forEach { edit.remove(it) }
+                rxDao.pendingDuplicateApprovals(currentUid).forEach { rx ->
+                    edit.remove(UserCaptureFiles.key(currentUid + "|" + rx.companyId + "|" + rx.scanId))
+                }
                 check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
                 check(edit.commit())
+
+                if (verified.role == UserRole.MPO && !verified.managerUid.isNullOrBlank()) {
+                    db.withTransaction {
+                        check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
+                        for (candidate in rxDao.syncCandidates(currentUid)) {
+                            val patch = MpoSyncRecovery.repairableScanPatch(currentUid, candidate, verified) { UUID.randomUUID().toString() }
+                            if (patch != null) {
+                                rxDao.repairOrResetOwnedScan(
+                                    currentUid = currentUid,
+                                    id = candidate.id,
+                                    company = patch.companyId,
+                                    manager = patch.managerUid,
+                                    creatorName = patch.creatorName,
+                                    creatorTerritory = patch.creatorTerritory,
+                                    scanId = patch.scanId,
+                                )
+                            }
+                        }
+                        for (c in fieldDao.mpoSyncCandidateCalls(currentUid)) {
+                            if (MpoSyncRecovery.canRepairDoctorCall(currentUid, c, verified)) {
+                                fieldDao.saveCall(c.copy(
+                                    companyId = verified.companyId,
+                                    managerUid = verified.managerUid,
+                                    cloudId = c.cloudId.ifBlank { UUID.randomUUID().toString() },
+                                    syncStatus = "PENDING",
+                                ))
+                            }
+                        }
+                        for (v in fieldDao.mpoSyncCandidatePharmacies(currentUid)) {
+                            if (MpoSyncRecovery.canRepairPharmacyVisit(currentUid, v, verified)) {
+                                fieldDao.savePharmacy(v.copy(
+                                    company = verified.companyId,
+                                    managerUid = verified.managerUid,
+                                    cloudId = v.cloudId.ifBlank { UUID.randomUUID().toString() },
+                                    syncStatus = "PENDING",
+                                ))
+                            }
+                        }
+                        for (r in fieldDao.mpoSyncCandidateReports(currentUid)) {
+                            if (MpoSyncRecovery.canRepairDailyReport(currentUid, r, verified)) {
+                                fieldDao.saveReport(r.copy(
+                                    company = verified.companyId,
+                                    managerUid = verified.managerUid,
+                                    cloudId = r.cloudId.ifBlank { "${currentUid}_${r.reportDate}" },
+                                    syncStatus = "PENDING",
+                                ))
+                            }
+                        }
+                    }
+                }
+
+                val uploadId = if (verified.role == UserRole.MPO) UploadScheduling.enqueueExpedited(app, currentUid) else null
+                val fieldId = app.graph.fieldSyncScheduler.enqueueExpedited(app, currentUid)
+                val manager = WorkManager.getInstance(app)
+
+                suspend fun awaitWork(id: UUID?): WorkInfo.State? {
+                    if (id == null) return WorkInfo.State.SUCCEEDED
+                    var result: WorkInfo.State? = null
+                    repeat(60) {
+                        val info = manager.getWorkInfoByIdFlow(id).first()
+                        if (info == null || info.state.isFinished) {
+                            result = info?.state
+                            return result
+                        }
+                        delay(250)
+                    }
+                    return result
+                }
+
+                val uploadState = awaitWork(uploadId)
+                val fieldState = awaitWork(fieldId)
                 refreshRejectedApprovals()
-                UploadScheduling.enqueue(app, currentUid)
-                approvalRetryMessage = if (rows.isEmpty()) "No pending owner approvals to retry." else "Retry scheduled for ${rows.size} pending approval(s)."
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { approvalRetryMessage = "Could not schedule approval retry. Please try again." }
+
+                val postSummary = MpoSyncRecovery.classifyAuditsForSettings(
+                    activeUid = currentUid,
+                    rows = rxDao.scopedNonUploadedAudits(currentUid) + rxDao.pendingDuplicateApprovals(currentUid),
+                    verified = verified,
+                )
+                val remainingField = fieldDao.pendingFieldCount(currentUid) -
+                    (if (verified.role == UserRole.MPO && !verified.managerUid.isNullOrBlank()) {
+                        fieldDao.formerManagerPendingCount(currentUid, verified.companyId, verified.managerUid)
+                    } else 0)
+
+                approvalRetryMessage = when {
+                    !app.graph.networkObserver.isConnected() -> "Offline — reconnect to finish syncing."
+                    rejectedApprovals > 0 || postSummary.recoverableFailedCount > 0 || uploadState == WorkInfo.State.FAILED || fieldState == WorkInfo.State.FAILED ->
+                        "Permission denied by server rules — verify your role and supervisor assignment."
+                    postSummary.recoverableTotal == 0 && remainingField <= 0 ->
+                        "All records synced"
+                    else ->
+                        "Sync queued (${postSummary.recoverableTotal + remainingField.coerceAtLeast(0)} item(s) waiting for network/worker)."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                approvalRetryMessage = if (!app.graph.networkObserver.isConnected()) {
+                    "Offline — reconnect to the internet and tap Retry Sync."
+                } else {
+                    "Could not complete sync retry. Please try again."
+                }
+            } finally {
+                retrySyncBusy = false
+            }
         }
     }
 
@@ -194,6 +348,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         private set
     var purgeConfirmationCount by mutableStateOf<Int?>(null)
         private set
+    var purgeConfirmationSummary by mutableStateOf("")
+        private set
     var purgeBusy by mutableStateOf(false)
         private set
     var purgeMessage by mutableStateOf<String?>(null)
@@ -206,16 +362,37 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         purgeMessage = null
         viewModelScope.launch {
             try {
-                check(currentUid.isNotBlank() && FirebaseAuth.getInstance().currentUser?.uid == currentUid)
-                purgeSnapshot = app.graph.database.prescriptionDao().trappedAudits()
-                if (purgeSnapshot.isNotEmpty()) purgeConfirmationCount = purgeSnapshot.size
+                check(currentUid.isNotBlank() && currentUid != "legacy_user" && FirebaseAuth.getInstance().currentUser?.uid == currentUid)
+                val verified = TrustedMembership.verifiedMpoCaptureSnapshot(app, currentUid)
+                    ?: TrustedMembership.session.value?.takeIf { it.uid == currentUid && it.active }
+                val rows = app.graph.database.prescriptionDao().trappedAudits(currentUid)
+                val classified = MpoSyncRecovery.classifyAuditsForSettings(currentUid, rows, verified)
+                val allowedIds = classified.purgeableIds.toSet()
+                purgeSnapshot = rows.filter { it.id in allowedIds }
+                if (purgeSnapshot.isNotEmpty()) {
+                    val parts = buildList {
+                        if (classified.legacyUserCount > 0) add("${classified.legacyUserCount} legacy_user")
+                        if (classified.localOnlyCount > 0) add("${classified.localOnlyCount} local-only (no supervisor)")
+                        if (classified.formerManagerCount > 0) add("${classified.formerManagerCount} former-supervisor")
+                        if (classified.unroutedOwnedCount > 0) add("${classified.unroutedOwnedCount} unrouted")
+                        if (classified.unrecoverableRejectedCount > 0) add("${classified.unrecoverableRejectedCount} rejected")
+                    }
+                    purgeConfirmationSummary = parts.joinToString(", ")
+                    purgeConfirmationCount = purgeSnapshot.size
+                } else {
+                    purgeMessage = "No unrecoverable local audits require cleanup."
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { purgeMessage = "Could not check trapped local data." }
             finally { purgeBusy = false }
         }
     }
 
-    fun cancelPurge() { purgeConfirmationCount = null; purgeSnapshot = emptyList() }
+    fun cancelPurge() {
+        purgeConfirmationCount = null
+        purgeConfirmationSummary = ""
+        purgeSnapshot = emptyList()
+    }
 
     fun confirmPurge() {
         if (purgeBusy || signOutBusy || purgeConfirmationCount == null) return
@@ -227,14 +404,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             var deleted: List<PrescriptionEntity>? = null
             try {
                 val db = app.graph.database
+                val verified = TrustedMembership.verifiedMpoCaptureSnapshot(app, currentUid)
+                    ?: TrustedMembership.session.value?.takeIf { it.uid == currentUid && it.active }
                 deleted = db.withTransaction {
-                    check(FirebaseAuth.getInstance().currentUser?.uid == currentUid && currentUid.isNotBlank())
-                    val rows = db.prescriptionDao().trappedAudits().filter { it.id in confirmedIds }
+                    check(FirebaseAuth.getInstance().currentUser?.uid == currentUid && currentUid.isNotBlank() && currentUid != "legacy_user")
+                    val currentRows = db.prescriptionDao().trappedAudits(currentUid)
+                    val stillPurgeable = MpoSyncRecovery.classifyAuditsForSettings(currentUid, currentRows, verified).purgeableIds.toSet()
+                    val rows = currentRows.filter { it.id in confirmedIds && it.id in stillPurgeable }
                     rows.chunked(500).forEach { chunk ->
                         val ids = chunk.map { it.id }
                         db.prescriptionDao().deleteMedicinesForAudits(ids)
                         db.prescriptionDao().deleteVisitsForAudits(ids)
-                        check(db.prescriptionDao().deleteTrappedAudits(ids) == ids.size)
+                        check(db.prescriptionDao().deleteTrappedAudits(currentUid, ids) == ids.size)
                     }
                     rows
                 }
@@ -286,13 +467,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             try {
                 app.graph.database.withTransaction {
                     check(FirebaseAuth.getInstance().currentUser?.uid == currentUid && currentUid.isNotBlank())
-                    val member = TrustedMembership.session.value?.takeIf { it.uid == currentUid && it.active }
+                    val member = MpoSyncRecovery.resolveMpoMembership(
+                        activeUid = currentUid,
+                        session = TrustedMembership.session.value,
+                        cachedSnapshot = TrustedMembership.cachedSnapshot(app, currentUid),
+                        teamCacheRows = fieldDao.cachedMembersForUid(currentUid),
+                    ) ?: TrustedMembership.session.value?.takeIf { it.uid == currentUid && it.active }
                         ?: TrustedMembership.cachedSnapshot(app, currentUid)
                     val manager = member?.managerUid?.takeIf { it.isNotBlank() }
-                    val former = if (member?.role == UserRole.MPO && manager != null)
-                        app.graph.database.fieldWorkDao().formerManagerPendingCount(currentUid, member.companyId, manager) else 0
-                    val count = app.graph.database.prescriptionDao().routablePendingCount(currentUid) +
-                        app.graph.database.fieldWorkDao().pendingFieldCount(currentUid) - former
+                    val formerField = if (member?.role == UserRole.MPO && manager != null) {
+                        fieldDao.formerManagerPendingCount(currentUid, member.companyId, manager)
+                    } else 0
+                    val activeScanPending = MpoSyncRecovery.classifyAuditsForSettings(
+                        activeUid = currentUid,
+                        rows = app.graph.database.prescriptionDao().scopedNonUploadedAudits(currentUid),
+                        verified = member,
+                    ).recoverablePendingCount
+                    val activeFieldPending = (fieldDao.pendingFieldCount(currentUid) - formerField).coerceAtLeast(0)
+                    val count = activeScanPending + activeFieldPending
                     if (count > 0) {
                         signOutError = "Sync in progress. Please wait for $count pending scan or field records to upload before signing out."
                     } else {
@@ -456,17 +648,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }.collect { syncTrouble = it; refreshRejectedApprovals() }
         }
         viewModelScope.launch {
-            combine(app.graph.database.prescriptionDao().observeRoutablePendingCount(currentUid),
+            combine(
+                app.graph.database.prescriptionDao().observeScopedLocalAudits(currentUid),
                 app.graph.database.fieldWorkDao().observePendingFieldCount(currentUid),
-                app.graph.database.fieldWorkDao().observePendingMpoRoutes(currentUid), TrustedMembership.session) { scans, field, routes, session ->
-                val member = session?.takeIf { it.uid == currentUid && it.active } ?: TrustedMembership.cachedSnapshot(app, currentUid)
+                app.graph.database.fieldWorkDao().observePendingMpoRoutes(currentUid),
+                app.graph.database.fieldWorkDao().observeCachedMembersForUid(currentUid),
+                TrustedMembership.session,
+            ) { localAudits, field, routes, cachedTeamRows, session ->
+                val member = MpoSyncRecovery.resolveMpoMembership(
+                    activeUid = currentUid,
+                    session = session,
+                    cachedSnapshot = TrustedMembership.cachedSnapshot(app, currentUid),
+                    teamCacheRows = cachedTeamRows,
+                ) ?: session?.takeIf { it.uid == currentUid && it.active }
+                    ?: TrustedMembership.cachedSnapshot(app, currentUid)
+                val summary = MpoSyncRecovery.classifyAuditsForSettings(currentUid, localAudits, member)
                 val manager = member?.managerUid?.takeIf { it.isNotBlank() }
-                val former = if (member?.role == UserRole.MPO && manager != null) routes.count { FieldRouting.formerManager(it.company, it.managerUid, member.companyId, manager) } else 0
-                (scans + field - former) to former
-            }.collect { (pending, former) -> pendingUploads = pending; unroutableFormerManager = former }
-        }
-        viewModelScope.launch {
-            app.graph.database.prescriptionDao().observeTrappedCount().collect { trappedCount = it }
+                val formerField = if (member?.role == UserRole.MPO && manager != null) {
+                    routes.count { FieldRouting.formerManager(it.company, it.managerUid, member.companyId, manager) }
+                } else 0
+                val activeFieldPending = (field - formerField).coerceAtLeast(0)
+                Triple(summary, summary.recoverablePendingCount + activeFieldPending, formerField + summary.formerManagerCount)
+            }.collect { (summary, pending, former) ->
+                trappedSummary = summary
+                trappedCount = summary.unrecoverableTotal
+                pendingApprovalCount = summary.pendingApprovalCount
+                pendingUploads = pending
+                unroutableFormerManager = former
+                refreshRejectedApprovals()
+            }
         }
         viewModelScope.launch { ProfileCloudSync.restored.collect { if (it == currentUid && !editing) load() } }
         viewModelScope.launch { ProfileCloudSync.errors.collect { if (it.first == currentUid) error = it.second } }

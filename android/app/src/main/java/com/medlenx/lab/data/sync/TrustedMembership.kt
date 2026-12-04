@@ -36,15 +36,39 @@ object TrustedMembership {
 
     /** Last verified metadata is for immutable capture attribution, not cloud authorization. */
     fun cachedSnapshot(context: Context, uid: String): TrustedMemberSession? {
+        if (uid.isBlank() || uid == "legacy_user") return null
         val p = prefs(context, uid)
-        val company = p.getString("company", "").orEmpty()
-        val role = ServerRolePolicy.parseActiveRole(true, p.getString("role", null)) ?: return null
-        if (company.isBlank()) return null
-        return TrustedMemberSession(uid, company, role, p.getString("managerUid", null),
-            p.getString("managerName", null), p.getString("zone", "").orEmpty(),
-            p.getString("district", "").orEmpty(), p.getString("territory", "").orEmpty(),
-            p.getString("displayName", "").orEmpty(), p.getString("employeeId", "").orEmpty(),
-            upazila = p.getString("upazila", "").orEmpty())
+        val company = p.getString("company", "").orEmpty().trim()
+        val role = ServerRolePolicy.parseActiveRole(true, p.getString("role", null))
+        if (role != null && company.isNotEmpty() && '/' !in company && company != "." && company != "..") {
+            val manager = p.getString("managerUid", null)?.trim()?.takeIf {
+                it.isNotEmpty() && '/' !in it && it != "." && it != ".."
+            }
+            return TrustedMemberSession(uid, company, role, manager,
+                p.getString("managerName", null), p.getString("zone", "").orEmpty(),
+                p.getString("district", "").orEmpty(), p.getString("territory", "").orEmpty(),
+                p.getString("displayName", "").orEmpty(), p.getString("employeeId", "").orEmpty(),
+                upazila = p.getString("upazila", "").orEmpty())
+        }
+        return null
+    }
+
+    /**
+     * Offline / pre-refresh fallback for capture-time attribution of [uid].
+     *
+     * Checks live verified session -> per-UID verified SharedPreferences cache ->
+     * exact-UID active `team_members_cache` row in Room. Never authorizes uploads.
+     */
+    suspend fun verifiedMpoCaptureSnapshot(context: Context, uid: String): TrustedMemberSession? {
+        if (uid.isBlank() || uid == "legacy_user") return null
+        val live = _session.value
+        val cached = cachedSnapshot(context, uid)
+        val direct = com.medlenx.lab.data.repo.MpoSyncRecovery.resolveMpoMembership(uid, live, cached)
+        if (direct != null) return direct
+        val teamRows = runCatching {
+            com.medlenx.lab.data.local.MedLenXDatabase.get(context).fieldWorkDao().cachedMembersForUid(uid)
+        }.getOrDefault(emptyList())
+        return com.medlenx.lab.data.repo.MpoSyncRecovery.resolveMpoMembership(uid, live, cached, teamRows)
     }
 
     private val _session = MutableStateFlow<TrustedMemberSession?>(null)
@@ -100,6 +124,20 @@ object TrustedMembership {
             .putString("zone", snapshot.zone).putString("district", snapshot.district)
             .putString("territory", snapshot.territory).putString("displayName", snapshot.displayName)
             .putString("employeeId", snapshot.employeeId).putString("upazila", snapshot.upazila).apply()
+        if (role == UserRole.MPO && managerUid != null) {
+            runCatching {
+                val target = member.getLong("dailyRxTarget")?.coerceIn(1, 9999)?.toInt() ?: 10
+                com.medlenx.lab.data.local.MedLenXDatabase.get(context).fieldWorkDao().saveTeamMember(
+                    com.medlenx.lab.data.local.TeamMemberCacheEntity(
+                        uid = uid, company = company, managerUid = managerUid,
+                        displayName = snapshot.displayName, employeeId = snapshot.employeeId,
+                        territory = snapshot.territory, district = snapshot.district,
+                        avatarId = member.getString("avatarId").orEmpty(), dailyRxTarget = target,
+                        active = true, lastActiveAt = member.getTimestamp("lastActiveAt")?.toDate()?.time,
+                    )
+                )
+            }
+        }
         _session.value = snapshot
         return snapshot
     }

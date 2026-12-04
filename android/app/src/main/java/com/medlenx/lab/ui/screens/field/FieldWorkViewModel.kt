@@ -14,8 +14,11 @@ import com.medlenx.lab.MedLenXApp
 import com.medlenx.lab.data.local.DailyCallReportEntity
 import com.medlenx.lab.data.local.DoctorVisitEntity
 import com.medlenx.lab.data.local.PharmacyVisitEntity
+import com.medlenx.lab.data.local.TeamMemberCacheEntity
 import com.medlenx.lab.data.local.searchMedex
+import com.medlenx.lab.data.model.TrustedMemberSession
 import com.medlenx.lab.data.model.UserRole
+import com.medlenx.lab.data.repo.MpoSyncRecovery
 import com.medlenx.lab.data.sync.TrustedMembership
 import java.time.LocalDate
 import java.util.UUID
@@ -33,6 +36,12 @@ class FieldWorkViewModel(application: Application) : AndroidViewModel(applicatio
         private set
     var gpsFix by mutableStateOf<com.medlenx.lab.data.model.GpsFix?>(null)
         private set
+    private var cachedTeamRows by mutableStateOf<List<TeamMemberCacheEntity>>(emptyList())
+    init {
+        if (uid.isNotBlank() && uid != "legacy_user") {
+            viewModelScope.launch { dao.observeCachedMembersForUid(uid).collect { cachedTeamRows = it } }
+        }
+    }
     fun refreshGps() {
         gpsFix = null
         viewModelScope.launch { gpsFix = fix() }
@@ -44,9 +53,24 @@ class FieldWorkViewModel(application: Application) : AndroidViewModel(applicatio
 
     // The last verified snapshot is permitted for capture attribution offline,
     // but never authorizes upload. The worker rechecks the server independently.
-    fun captureMember() = (graph.deviceState.memberSession.value?.takeIf { it.uid == uid }
-        ?: TrustedMembership.cachedSnapshot(app, uid))?.takeIf {
-        FirebaseAuth.getInstance().currentUser?.uid == uid && it.active && it.role == UserRole.MPO
+    fun captureMember(): TrustedMemberSession? {
+        if (FirebaseAuth.getInstance().currentUser?.uid != uid) return null
+        return MpoSyncRecovery.resolveMpoMembership(
+            activeUid = uid,
+            session = graph.deviceState.memberSession.value,
+            cachedSnapshot = TrustedMembership.cachedSnapshot(app, uid),
+            teamCacheRows = cachedTeamRows,
+        )
+    }
+    private suspend fun resolveMember(): TrustedMemberSession {
+        stillSignedIn()
+        val resolved = MpoSyncRecovery.resolveMpoMembership(
+            activeUid = uid,
+            session = graph.deviceState.memberSession.value ?: TrustedMembership.session.value,
+            cachedSnapshot = TrustedMembership.cachedSnapshot(app, uid),
+            teamCacheRows = dao.cachedMembersForUid(uid),
+        )
+        return resolved ?: error("An administrator-verified MPO membership is needed before recording field work.")
     }
     fun suggestDoctors(text: String) {
         viewModelScope.launch {
@@ -70,14 +94,13 @@ class FieldWorkViewModel(application: Application) : AndroidViewModel(applicatio
             finally { busy = false }
         }
     }
-    private fun member() = captureMember() ?: error("An administrator-verified MPO membership is needed before recording field work.")
     private fun stillSignedIn() = check(uid.isNotBlank() && FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed; nothing was saved." }
     private suspend fun fix() = graph.locationRepository.lastKnownFix() ?: graph.locationRepository.currentFix()
 
     fun saveCall(name: String, specialty: String, session: String, brands: String, samples: String,
                  literature: Boolean, notes: String, done: () -> Unit) = save({
         require(name.isNotBlank()) { "Enter the doctor's name." }
-        val m = member(); val gps = fix(); stillSignedIn()
+        val m = resolveMember(); val gps = fix(); stillSignedIn()
         graph.database.withTransaction {
             stillSignedIn()
             dao.saveCall(DoctorVisitEntity(userId = uid, targetId = dao.nextImportedCallTargetId(), prescriptionId = 0,
@@ -96,7 +119,7 @@ class FieldWorkViewModel(application: Application) : AndroidViewModel(applicatio
         require(name.isNotBlank()) { "Enter the pharmacy name." }
         val order = if (amount.isBlank()) 0.0 else amount.toDoubleOrNull() ?: error("Enter a valid order amount.")
         require(order.isFinite() && order >= 0) { "Order amount must be non-negative." }
-        val m = member(); val gps = fix(); stillSignedIn()
+        val m = resolveMember(); val gps = fix(); stillSignedIn()
         graph.database.withTransaction {
             stillSignedIn()
             dao.savePharmacy(PharmacyVisitEntity(cloudId = UUID.randomUUID().toString(), userId = uid,
@@ -112,7 +135,7 @@ class FieldWorkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun submitReport(date: LocalDate, morning: Int, evening: Int, pharmacies: Int, scans: Int,
                      orders: Double, feedback: String) = save({
-        val m = member(); stillSignedIn(); val id = "${uid}_${date}"
+        val m = resolveMember(); stillSignedIn(); val id = "${uid}_${date}"
         graph.database.withTransaction {
             stillSignedIn()
             val old = dao.reportByCloud(m.companyId, id)

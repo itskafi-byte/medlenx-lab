@@ -7,6 +7,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -30,6 +31,8 @@ import com.medlenx.lab.data.local.TeamMeetingEntity
 import com.medlenx.lab.data.local.MedLenXDatabase
 import com.medlenx.lab.data.local.UserCaptureFiles
 import com.medlenx.lab.data.model.UserRole
+import com.medlenx.lab.data.repo.MpoSyncRecovery
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
@@ -92,6 +95,34 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
             }
             if (member.role == UserRole.MPO) {
+                val manager = member.managerUid
+                if (!manager.isNullOrBlank()) {
+                    db.withTransaction {
+                        check(auth.currentUser?.uid == uid)
+                        for (c in dao.mpoSyncCandidateCalls(uid)) {
+                            if ((c.companyId.isBlank() || c.managerUid.isBlank() || c.cloudId.isBlank()) &&
+                                MpoSyncRecovery.canRepairDoctorCall(uid, c, member)) {
+                                dao.saveCall(c.copy(companyId = company, managerUid = manager,
+                                    cloudId = c.cloudId.ifBlank { UUID.randomUUID().toString() }, syncStatus = "PENDING"))
+                            }
+                        }
+                        for (v in dao.mpoSyncCandidatePharmacies(uid)) {
+                            if ((v.company.isBlank() || v.managerUid.isBlank() || v.cloudId.isBlank()) &&
+                                MpoSyncRecovery.canRepairPharmacyVisit(uid, v, member)) {
+                                dao.savePharmacy(v.copy(company = company, managerUid = manager,
+                                    cloudId = v.cloudId.ifBlank { UUID.randomUUID().toString() }, syncStatus = "PENDING"))
+                            }
+                        }
+                        for (rep in dao.mpoSyncCandidateReports(uid)) {
+                            if ((rep.company.isBlank() || rep.managerUid.isBlank() || rep.cloudId.isBlank()) &&
+                                MpoSyncRecovery.canRepairDailyReport(uid, rep, member)) {
+                                dao.saveReport(rep.copy(company = company, managerUid = manager,
+                                    cloudId = rep.cloudId.ifBlank { "${uid}_${rep.reportDate}" }, syncStatus = "PENDING"))
+                            }
+                        }
+                        check(auth.currentUser?.uid == uid)
+                    }
+                }
                 for (r in dao.pendingCalls(uid, company)) {
                     if (r.managerUid.isBlank() || r.managerUid != member.managerUid) continue
                     send("doctor_calls", r.cloudId, mapOf("createdByUid" to uid, "mpoUid" to uid, "managerUid" to r.managerUid,
@@ -339,10 +370,21 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 object FieldSyncScheduler {
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     private fun tag(uid: String) = "field-sync-" + UserCaptureFiles.key(uid)
-    fun enqueueNow(context: Context, uid: String): java.util.UUID? {
+    fun enqueueNow(context: Context, uid: String): UUID? {
         if (uid.isBlank() || uid == "legacy_user") return null
         val request = OneTimeWorkRequestBuilder<FieldSyncWorker>().setConstraints(network)
             .setInputData(workDataOf("uid" to uid)).addTag(tag(uid)).build()
+        WorkManager.getInstance(context).enqueue(request)
+        return request.id
+    }
+    fun enqueueExpedited(context: Context, uid: String): UUID? {
+        if (uid.isBlank() || uid == "legacy_user") return null
+        val request = OneTimeWorkRequestBuilder<FieldSyncWorker>()
+            .setConstraints(network)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setInputData(workDataOf("uid" to uid))
+            .addTag(tag(uid))
+            .build()
         WorkManager.getInstance(context).enqueue(request)
         return request.id
     }

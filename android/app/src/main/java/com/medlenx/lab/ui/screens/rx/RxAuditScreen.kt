@@ -106,6 +106,8 @@ fun RxAuditScreen(
     onDelete: () -> Unit,
     onApprove: () -> Unit,
     approvalSyncPending: Boolean = false,
+    approvalSyncBusy: Boolean = false,
+    approvalSyncMessage: String? = null,
     onRetryApprovalSync: () -> Unit = {},
     onPitchCard: (EnrichedMedicine) -> Unit,
     onVerifyAgainstMedex: (EnrichedMedicine) -> Unit,
@@ -185,11 +187,18 @@ fun RxAuditScreen(
             DuplicateFraudNote(duplicateOfRxIds, actionsEnabled, onApprove)
         }
 
-        if (approvalSyncPending) {
+        if (approvalSyncPending || approvalSyncMessage != null) {
             MlxCard {
-                StatusPill("Approval sync pending", PillTone.Amber)
-                Text("The approval is saved locally but has not been confirmed by the server. Retry after fixing access or connectivity.", style = MlxType.BodySmall)
-                androidx.compose.material3.TextButton(onClick = onRetryApprovalSync, enabled = actionsEnabled) { Text("Retry Sync") }
+                if (approvalSyncPending) {
+                    StatusPill("Approval sync pending", PillTone.Amber)
+                    Text("The approval is saved locally but has not been confirmed by the server. Retry after fixing access or connectivity.", style = MlxType.BodySmall)
+                    androidx.compose.material3.TextButton(onClick = onRetryApprovalSync, enabled = actionsEnabled && !approvalSyncBusy) {
+                        Text(if (approvalSyncBusy) "Syncing..." else "Retry Sync")
+                    }
+                }
+                approvalSyncMessage?.let {
+                    Text(it, style = MlxType.BodySmall, color = Mlx.Text600)
+                }
             }
         }
 

@@ -189,9 +189,15 @@ class ScanRepository(
         val uid = FirebaseAuth.getInstance().currentUser?.uid
             ?: throw IllegalStateException("Sign in before saving a prescription")
         check(uid == expectedUid && expectedUid.isNotBlank()) { "The signed-in user changed; capture the prescription again" }
-        val stampedCompany = TrustedMembership.cachedCompany(context, uid)
-        // Cached membership provides capture-time attribution only, never upload authorization.
-        val captureMember = TrustedMembership.cachedSnapshot(context, uid)?.takeIf { it.companyId == stampedCompany }
+        // Fall back to live verified session -> per-UID verified cache -> exact-UID team_members_cache.
+        val attribution = MpoSyncRecovery.resolveCaptureAttribution(
+            activeUid = uid,
+            session = TrustedMembership.session.value,
+            cachedSnapshot = TrustedMembership.cachedSnapshot(context, uid),
+            teamCacheRows = database.fieldWorkDao().cachedMembersForUid(uid),
+        )
+        val effectiveMrId = mrId.takeIf { it.isNotBlank() && it != "MR001" }
+            ?: attribution.employeeId.ifBlank { mrId }
         val savedId = database.withTransaction {
             check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "The signed-in user changed; capture the prescription again" }
             val prepared = DuplicateDetector.draft(uid, prescription, result, enriched)
@@ -208,14 +214,14 @@ class ScanRepository(
                     duplicateApprovalPending = false,
                     userId = uid,
                     scanId = java.util.UUID.randomUUID().toString(),
-                    companyId = stampedCompany,
-                    managerUid = captureMember?.managerUid.orEmpty(),
+                    companyId = attribution.companyId,
+                    managerUid = attribution.managerUid,
                     creatorUid = uid,
-                    creatorName = captureMember?.displayName.orEmpty(),
-                    creatorTerritory = captureMember?.territory.orEmpty(),
-                    syncStatus = "PENDING",
+                    creatorName = attribution.creatorName,
+                    creatorTerritory = attribution.creatorTerritory,
+                    syncStatus = attribution.scanSyncStatus,
                     totalMedicines = result.medicines.size,
-                    mrId = mrId,
+                    mrId = effectiveMrId,
                     createdAt = prescription.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                     doctorId = resolveDoctorId(prescription, uid),
                 ),
@@ -259,10 +265,17 @@ class ScanRepository(
             if (rows.isNotEmpty()) prescriptionDao.insertMedicines(rows)
             id
         }
-        // Failure to schedule does not roll back the saved audit; periodic work
-        // and sign-in scheduling will discover the durable pending row later.
-        runCatching { UploadScheduling.enqueue(context, uid) }
+        if (attribution.scanSyncStatus == "PENDING") {
+            // Failure to schedule does not roll back the saved audit; periodic work
+            // and sign-in scheduling will discover the durable pending row later.
+            runCatching { UploadScheduling.enqueue(context, uid) }
+        }
         return savedId
+    }
+
+    suspend fun pendingQueue(currentUid: String): List<QueuedScanEntity> {
+        if (currentUid.isBlank() || FirebaseAuth.getInstance().currentUser?.uid != currentUid) return emptyList()
+        return queueDao.observeAll(currentUid).first()
     }
 
     /**

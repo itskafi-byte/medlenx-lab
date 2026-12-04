@@ -31,6 +31,7 @@ import com.medlenx.lab.data.local.OfficerProfileEntity
 import com.medlenx.lab.data.local.PrescriptionEntity
 import com.medlenx.lab.data.local.PrescriptionHashRow
 import com.medlenx.lab.data.local.QueuedScanEntity
+import com.medlenx.lab.data.local.TeamMemberCacheEntity
 import com.medlenx.lab.data.model.EnrichedMedicine
 import com.medlenx.lab.data.model.GpsFix
 import com.medlenx.lab.data.model.GpsSource
@@ -39,7 +40,9 @@ import com.medlenx.lab.data.model.MedexProduct
 import com.medlenx.lab.data.model.VlScanResult
 import com.medlenx.lab.data.repo.MedicineEnricher
 import com.medlenx.lab.data.repo.MedicineNameSanitizer
+import com.medlenx.lab.data.repo.MpoSyncRecovery
 import com.medlenx.lab.data.repo.PrescriptionFingerprint
+import com.medlenx.lab.data.repo.QueuedReplaySelection
 import com.medlenx.lab.data.repo.DuplicateDetector
 import com.medlenx.lab.data.model.UserRole
 import com.medlenx.lab.data.repo.MedicineMatcher
@@ -161,6 +164,9 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var recentCaptures by mutableStateOf<List<PrescriptionEntity>>(emptyList())
         private set
+    var brokenQueuedScans by mutableStateOf<List<QueuedScanEntity>>(emptyList())
+        private set
+    private var cachedTeamRows by mutableStateOf<List<TeamMemberCacheEntity>>(emptyList())
     private val targetListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == DailyTargetSettings.KEY) dailyTarget = prefs.getInt(key, DailyTargetSettings.DEFAULT)
     }
@@ -229,6 +235,18 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prescriptionDao.observePendingUploads(currentUid).collect { pendingUploads = it } }
         viewModelScope.launch { prescriptionDao.observeClaimableAudits(currentUid).collect { claimableAudits = it } }
         viewModelScope.launch { prescriptionDao.observeUnroutableUploads(currentUid).collect { unroutableUploads = it } }
+        if (currentUid.isNotBlank() && currentUid != "legacy_user") {
+            viewModelScope.launch {
+                app.graph.database.fieldWorkDao().observeCachedMembersForUid(currentUid).collect { cachedTeamRows = it }
+            }
+            viewModelScope.launch {
+                app.graph.database.queueDao().observeAll(currentUid).collect { rows ->
+                    brokenQueuedScans = withContext(Dispatchers.IO) {
+                        rows.filter { row -> row.imagePath.isBlank() || !File(row.imagePath).let { it.isFile && it.length() > 0L } }
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             var day: java.time.LocalDate? = null
             var counter: Job? = null
@@ -359,19 +377,34 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
-                val verified = TrustedMembership.refresh(getApplication<Application>(), currentUid)
-                check(verified == chosen) { "Your company membership changed. Verify again before assigning scans." }
+                val session = TrustedMembership.refreshSession(getApplication<Application>(), currentUid)
+                check(session != null && session.active && session.role == UserRole.MPO && session.companyId == chosen) {
+                    "Your company membership changed. Verify again before assigning scans."
+                }
+                val managerUid = session.managerUid.orEmpty()
                 val assigned = app.graph.database.withTransaction {
                     check(FirebaseAuth.getInstance().currentUser?.uid == currentUid)
                     prescriptionDao.claimableAudits(currentUid).filter { it.id in claimIds }.sumOf { rx ->
-                        prescriptionDao.assignAudit(currentUid, rx.id, chosen, java.util.UUID.randomUUID().toString())
+                        prescriptionDao.assignAudit(
+                            currentUid = currentUid,
+                            id = rx.id,
+                            company = chosen,
+                            managerUid = managerUid,
+                            creatorName = session.displayName,
+                            creatorTerritory = session.territory,
+                            newScanId = java.util.UUID.randomUUID().toString(),
+                        )
                     }
                 }
                 cancelClaim()
                 if (assigned > 0) {
-                    val scheduled = runCatching { UploadScheduling.start(getApplication<Application>(), currentUid) }.isSuccess
-                    claimMessage = if (scheduled) "$assigned scans assigned to $chosen and queued for sync."
-                        else "$assigned scans assigned locally. Reopen the app to retry scheduling sync."
+                    if (managerUid.isBlank()) {
+                        claimMessage = "$assigned scans assigned to $chosen locally. A supervisor must be assigned before cloud sync."
+                    } else {
+                        val scheduled = runCatching { UploadScheduling.start(getApplication<Application>(), currentUid) }.isSuccess
+                        claimMessage = if (scheduled) "$assigned scans assigned to $chosen and queued for sync."
+                            else "$assigned scans assigned locally. Reopen the app to retry scheduling sync."
+                    }
                 } else claimMessage = "No unassigned scans remain."
             } catch (e: CancellationException) {
                 throw e
@@ -565,14 +598,37 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         if (!deviceState.online) return
         if (state.phase != ScanPhase.Empty) return
         viewModelScope.launch {
-            scanRepository.drainQueue(currentUid) { row -> replayQueued(row) }
+            val rows = scanRepository.pendingQueue(currentUid)
+            val decoded = mutableMapOf<Long, Pair<File, Bitmap>>()
+            val selection = withContext(Dispatchers.IO) {
+                MpoSyncRecovery.selectQueuedReplay(rows) { row ->
+                    val file = File(row.imagePath)
+                    val bitmap = if (row.imagePath.isNotBlank() && file.isFile && file.length() > 0L) decodeOriented(file) else null
+                    if (bitmap != null) decoded[row.id] = file to bitmap
+                    bitmap != null
+                }
+            }
+            when (selection) {
+                is QueuedReplaySelection.Open -> {
+                    val pair = decoded[selection.row.id]
+                    if (pair != null && state.phase == ScanPhase.Empty && FirebaseAuth.getInstance().currentUser?.uid == currentUid) {
+                        replayQueued(selection.row, pair.first, pair.second)
+                    }
+                }
+                QueuedReplaySelection.Empty, is QueuedReplaySelection.AllBroken -> Unit
+            }
+        }
+    }
+
+    fun discardBrokenQueuedScan(id: Long) {
+        viewModelScope.launch {
+            runCatching { scanRepository.removeQueued(currentUid, id) }
         }
     }
 
     /** Reopen parked images for explicit confirmation, including pre-locator legacy rows. */
-    private suspend fun replayQueued(row: QueuedScanEntity): Boolean {
-        val file = File(row.imagePath)
-        val bitmap = withContext(Dispatchers.IO) { decodeOriented(file) } ?: return false
+    private suspend fun replayQueued(row: QueuedScanEntity, file: File = File(row.imagePath), preDecoded: Bitmap? = null): Boolean {
+        val bitmap = preDecoded ?: withContext(Dispatchers.IO) { decodeOriented(file) } ?: return false
         if (state.phase != ScanPhase.Empty || FirebaseAuth.getInstance().currentUser?.uid != currentUid) return false
         state = state.copy(phase = ScanPhase.Ready, imageUri = Uri.fromFile(file).toString(), imageFile = file,
             capturedBitmap = bitmap, queuedId = row.id, parked = true, error = null)
@@ -1251,8 +1307,12 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Prefer the server-verified membership snapshot for attribution, not editable profile defaults. */
     private fun assignedTerritory(): String {
-        val member = deviceState.memberSession.value?.takeIf { it.uid == currentUid && it.active && it.role == UserRole.MPO }
-            ?: TrustedMembership.cachedSnapshot(getApplication(), currentUid)?.takeIf { it.role == UserRole.MPO }
+        val member = MpoSyncRecovery.resolveMpoMembership(
+            activeUid = currentUid,
+            session = deviceState.memberSession.value,
+            cachedSnapshot = TrustedMembership.cachedSnapshot(getApplication(), currentUid),
+            teamCacheRows = cachedTeamRows,
+        )
         return member?.territory?.takeIf { it.isNotBlank() } ?: officerProfile?.territory.orEmpty()
     }
 

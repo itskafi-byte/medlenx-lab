@@ -113,10 +113,16 @@ fun SettingsScreen(
             confirmButton = { TextButton(onClick = { showAvatars = false }) { Text("Close") } })
     }
     vm.purgeConfirmationCount?.let { count ->
+        val detail = vm.purgeConfirmationSummary.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
         AlertDialog(
             onDismissRequest = vm::cancelPurge,
             title = { Text("Clear Trapped Local Data?") },
-            text = { Text("Permanently delete $count local audits and their photos where safe? This includes ALL pending, local-only, and rejected audits for EVERY account on this device, plus all unassigned legacy audits. Unsynced data will be lost, including other users' data. Shared photos may be retained. Cloud records are not deleted, and an upload already in progress may still finish. This cannot be undone.") },
+            text = {
+                Text(
+                    "Permanently delete $count unrecoverable local audit(s)$detail and their unreferenced local photos? " +
+                        "Only unrecoverable or legacy local items for your account / legacy_user are removed; other signed-in accounts on this device and all Firestore cloud records are never touched. This cannot be undone."
+                )
+            },
             confirmButton = { TextButton(onClick = vm::confirmPurge) { Text("Delete permanently") } },
             dismissButton = { TextButton(onClick = vm::cancelPurge) { Text("Cancel") } },
         )
@@ -404,21 +410,66 @@ fun SettingsScreen(
                     color = Mlx.Text600,
                 )
             }
-            if (!isAsm) {
-                if (vm.rejectedApprovals > 0) Text("${vm.rejectedApprovals} duplicate approval(s) were rejected and remain local. Fix access, then retry sync.", style = MlxType.BodySmall, color = MaterialTheme.colorScheme.error)
-                else Text("Retry pending duplicate approval updates after correcting access or connectivity.", style = MlxType.BodySmall, color = Mlx.Text500)
-                OutlinedButton(onClick = vm::retryApprovalSync) { Text("Retry Sync") }
+            if (!isAsm && (vm.pendingApprovalCount > 0 || vm.approvalRetryMessage != null)) {
+                if (vm.pendingApprovalCount > 0) {
+                    if (vm.rejectedApprovals > 0) {
+                        Text(
+                            "${vm.rejectedApprovals} duplicate approval(s) were rejected and remain local. Fix access, then retry sync.",
+                            style = MlxType.BodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Text(
+                            "Retry pending duplicate approval updates (${vm.pendingApprovalCount}) after correcting access or connectivity.",
+                            style = MlxType.BodySmall,
+                            color = Mlx.Text500,
+                        )
+                    }
+                    OutlinedButton(onClick = vm::retryApprovalSync, enabled = !vm.retrySyncBusy) {
+                        Text(if (vm.retrySyncBusy) "Syncing..." else "Retry Sync")
+                    }
+                }
                 vm.approvalRetryMessage?.let { Text(it, style = MlxType.BodySmall, color = Mlx.Text600) }
             }
         }
 
-        if (vm.trappedCount > 0 || vm.purgeMessage != null) {
+        val summary = vm.trappedSummary
+        if (summary.recoverableTotal > 0 || summary.unrecoverableTotal > 0 || vm.purgeMessage != null) {
             MlxCard {
                 Text("Advanced", style = MlxType.CardTitle, color = Mlx.Text900)
-                if (vm.trappedCount > 0) {
-                    Text("${vm.trappedCount} unsynced or legacy local audits across this device", style = MlxType.BodySmall, color = Mlx.Text500)
-                    OutlinedButton(onClick = vm::preparePurge, enabled = !vm.purgeBusy && !vm.signOutBusy) {
-                        Text("Clear Trapped Local Data")
+                if (summary.recoverableTotal > 0) {
+                    Text(
+                        "Your Pending / Failed Audits: ${summary.recoverablePendingCount} pending, ${summary.recoverableFailedCount} failed, ${summary.pendingApprovalCount} approval update(s).",
+                        style = MlxType.BodySmall,
+                        color = Mlx.Text700,
+                    )
+                    OutlinedButton(onClick = vm::retryApprovalSync, enabled = !vm.retrySyncBusy && !vm.purgeBusy && !vm.signOutBusy) {
+                        Text(if (vm.retrySyncBusy) "Syncing..." else "Sync & Reconcile Now")
+                    }
+                    vm.approvalRetryMessage?.let { Text(it, style = MlxType.BodySmall, color = Mlx.Text600) }
+                }
+                if (summary.unrecoverableTotal > 0) {
+                    val reasons = buildList {
+                        add("${summary.legacyUserCount} legacy_user")
+                        add("${summary.localOnlyCount} local_only (unassigned supervisor)")
+                        add("${summary.formerManagerCount} former_supervisor")
+                        if (summary.unroutedOwnedCount > 0) add("${summary.unroutedOwnedCount} unrouted")
+                        if (summary.unrecoverableRejectedCount > 0) add("${summary.unrecoverableRejectedCount} rejected")
+                    }.joinToString(", ")
+                    Text(
+                        "Legacy / Former-Manager / Unassigned Local Records (${summary.unrecoverableTotal}): $reasons.",
+                        style = MlxType.BodySmall,
+                        color = Mlx.Text500,
+                    )
+                    Text(
+                        "These records stay local on this device because they have no assigned capture-time supervisor, belong to pre-account legacy_user storage, or are tied to a former supervisor. Other signed-in accounts on this device are never counted or deleted here.",
+                        style = MlxType.Footnote,
+                        color = Mlx.Text500,
+                    )
+                    if (summary.canPurge) {
+                        OutlinedButton(onClick = vm::preparePurge, enabled = !vm.purgeBusy && !vm.signOutBusy) {
+                            Text("Clear Trapped Local Data")
+                        }
                     }
                 }
                 vm.purgeMessage?.let { Text(it, style = MlxType.BodySmall, color = Mlx.Text600) }

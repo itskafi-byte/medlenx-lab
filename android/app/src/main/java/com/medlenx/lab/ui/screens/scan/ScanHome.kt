@@ -158,7 +158,10 @@ fun ScanHome(
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     CaptureHero(onCamera, onGallery)
-                    if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
+                    if (vm.online && vm.queuedScans > vm.brokenQueuedScans.size) {
+                        PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans - vm.brokenQueuedScans.size})") }
+                    }
+                    BrokenQueueCard(vm)
                     com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                     DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                     MonthlyBrandTargets(brandTargets)
@@ -176,7 +179,10 @@ fun ScanHome(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 CaptureHero(onCamera, onGallery)
-                if (vm.online && vm.queuedScans > 0) PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans})") }
+                if (vm.online && vm.queuedScans > vm.brokenQueuedScans.size) {
+                    PrimaryAction(onClick = vm::syncQueuedScans) { Text("Review queued scans (${vm.queuedScans - vm.brokenQueuedScans.size})") }
+                }
+                BrokenQueueCard(vm)
                 com.medlenx.lab.ui.screens.field.FieldProgressCard(fieldVm, onOpenField)
                 DailyTargetCard(vm, activeTarget, allocation?.monthlyRxTarget)
                 MonthlyBrandTargets(brandTargets)
@@ -184,6 +190,44 @@ fun ScanHome(
                 ClaimAuditsCard(vm)
                 RecentCaptures(vm.recentCaptures, vm.currentUid) { selected = it }
                 HubFeed(hubVm, onOpenUrl, onOpenHub)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrokenQueueCard(vm: ScanViewModel) {
+    val broken = vm.brokenQueuedScans
+    if (broken.isEmpty()) return
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "${broken.size} queued capture(s) have a missing or unreadable photo",
+                style = MlxType.CardTitle,
+            )
+            Text(
+                text = "Newer valid queued captures remain available for review. You can discard broken queue entries individually.",
+                style = MlxType.BodySmall,
+                color = Mlx.Text500,
+            )
+            broken.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = File(row.imagePath).name.ifBlank { "Queued item #${row.id}" },
+                        style = MlxType.BodySmall,
+                        color = Mlx.Text700,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(onClick = { vm.discardBrokenQueuedScan(row.id) }) {
+                        Text("Discard")
+                    }
+                }
             }
         }
     }
