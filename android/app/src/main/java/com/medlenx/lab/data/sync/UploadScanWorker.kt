@@ -87,13 +87,20 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // Before failing or rejecting, reconcile if this exact owner's scan is already on Firestore.
                 if (doc != null) {
                     val already = runCatching { doc.get(Source.SERVER).await() }.getOrNull()
-                    if (already != null && already.exists() && already.getString("createdByUid") == uid && already.getString("scanId") == rx.scanId) {
-                        val cloudApproved = already.getBoolean("duplicateApproved") == true
-                        dao.markUploaded(uid, rx.id, rx.companyId, rx.scanId, cloudApproved)
-                        if (cloudApproved == rx.duplicateApproved) {
-                            approvalRejections.edit().remove(UserCaptureFiles.key(uid + "|" + rx.companyId + "|" + rx.scanId)).apply()
+                    if (already != null && already.exists()) {
+                        if (already.getString("createdByUid") == uid && already.getString("scanId") == rx.scanId &&
+                            already.getString("managerUid") == rx.managerUid &&
+                            already.getString("doctorName") == ScanCloudFields.boundedText(rx.doctorName, 200) &&
+                            already.getString("doctorSpecialty") == ScanCloudFields.boundedText(rx.doctorSpecialty, 200) &&
+                            already.getString("territory") == ScanCloudFields.boundedText(rx.territory, 200)
+                        ) {
+                            val cloudApproved = already.getBoolean("duplicateApproved") == true
+                            dao.markUploaded(uid, rx.id, rx.companyId, rx.scanId, cloudApproved)
+                            if (cloudApproved == rx.duplicateApproved) {
+                                approvalRejections.edit().remove(UserCaptureFiles.key(uid + "|" + rx.companyId + "|" + rx.scanId)).apply()
+                            }
+                            continue
                         }
-                        continue
                     }
                 }
                 // An empty snapshot when no manager is assigned stays pending/unrouted without rejection.
@@ -106,17 +113,23 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 }
                 try {
                     val targetDoc = checkNotNull(doc)
-                    val localMedicines = dao.medicinesFor(uid, rx.id)
+                    val localMedicines = dao.medicinesFor(uid, rx.id).take(100)
                     val medicines = localMedicines.map(ScanCloudFields::medicineMap)
+                    val doctorName = ScanCloudFields.boundedText(rx.doctorName, 200)
+                    val doctorSpecialty = ScanCloudFields.boundedText(rx.doctorSpecialty, 200)
+                    val territory = ScanCloudFields.boundedText(rx.territory, 200)
+                    val creatorName = ScanCloudFields.boundedText(rx.creatorName.ifBlank { name }, 200)
+                    val creatorTerritory = ScanCloudFields.boundedText(rx.creatorTerritory.ifBlank { membership.territory }, 200)
+                    val rawDate = ScanCloudFields.boundedRawDate(rx.prescriptionDate)
                     val existing = targetDoc.get(Source.SERVER).await()
                     if (existing.exists()) {
                         // An ACK may have been lost. Reconcile instead of updating.
                         if (existing.getString("createdByUid") != uid || existing.getString("scanId") != rx.scanId ||
                             existing.getString("managerUid") != rx.managerUid ||
-                            existing.getString("doctorName") != rx.doctorName ||
-                            existing.getString("doctorSpecialty") != rx.doctorSpecialty ||
-                            existing.getString("territory") != rx.territory || !ScanCloudFields.sameMedicines(existing.get("medicines"), localMedicines) ||
-                            !ScanCloudFields.compatibleMetadata(existing, rx.prescriptionDate, localMedicines) || !ScanCloudFields.compatibleGeo(existing, rx) ||
+                            existing.getString("doctorName") != doctorName ||
+                            existing.getString("doctorSpecialty") != doctorSpecialty ||
+                            existing.getString("territory") != territory || !ScanCloudFields.sameMedicines(existing.get("medicines"), localMedicines) ||
+                            !ScanCloudFields.compatibleMetadata(existing, rawDate, localMedicines) || !ScanCloudFields.compatibleGeo(existing, rx) ||
                             (existing.contains("captureTimestamp") &&
                                 (existing.get("captureTimestamp") as? Timestamp)?.toDate()?.time != rx.createdAt)) {
                             return Result.failure()
@@ -125,18 +138,18 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         if (auth.currentUser?.uid != uid) return Result.success()
                         targetDoc.set(mapOf(
                             "scanId" to rx.scanId,
-                            "doctorName" to rx.doctorName,
-                            "doctorSpecialty" to rx.doctorSpecialty,
-                            "territory" to rx.territory,
+                            "doctorName" to doctorName,
+                            "doctorSpecialty" to doctorSpecialty,
+                            "territory" to territory,
                             "medicines" to medicines,
                             "prescription_date" to ScanCloudFields.timestamp(rx.prescriptionDate),
-                            "prescription_date_raw" to rx.prescriptionDate,
+                            "prescription_date_raw" to rawDate,
                             "scannedBy" to name,
                             "createdByUid" to uid,
                             "creatorRole" to "MPO",
                             "managerUid" to rx.managerUid,
-                            "creatorName" to rx.creatorName.ifBlank { name },
-                            "creatorTerritory" to rx.creatorTerritory.ifBlank { membership.territory },
+                            "creatorName" to creatorName,
+                            "creatorTerritory" to creatorTerritory,
                             "captureTimestamp" to Timestamp(Date(rx.createdAt)),
                             "timestamp" to FieldValue.serverTimestamp(),
                         ) + ScanCloudFields.geoMap(rx) + ScanCloudFields.duplicateMap(rx)).await()
@@ -200,30 +213,38 @@ class UploadScanWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 for (rx in rows) {
                     if (auth.currentUser?.uid != uid) return Result.success()
                     afterId = rx.id
-                    val localMedicines = dao.medicinesFor(uid, rx.id)
+                    val localMedicines = dao.medicinesFor(uid, rx.id).take(100)
                     val ref = firestore.collection("companies").document(company).collection("team_scans").document(rx.scanId)
-                    val complete = firestore.runTransaction { transaction ->
-                        check(auth.currentUser?.uid == uid)
-                        val doc = transaction.get(ref)
-                        if (!doc.exists() || doc.getString("createdByUid") != uid || doc.getString("scanId") != rx.scanId ||
-                            doc.getString("doctorName") != rx.doctorName || doc.getString("doctorSpecialty") != rx.doctorSpecialty ||
-                            doc.getString("territory") != rx.territory || !ScanCloudFields.sameMedicines(doc.get("medicines"), localMedicines, requireCompany = false) ||
-                            !ScanCloudFields.compatibleMetadata(doc, rx.prescriptionDate, localMedicines) ||
-                            (doc.contains("captureTimestamp") && (doc.get("captureTimestamp") as? Timestamp)?.toDate()?.time != rx.createdAt)) {
-                            false
-                        } else {
-                            val updates = mutableMapOf<String, Any>()
-                            val date = rx.prescriptionDate?.takeIf { it.isNotBlank() }
-                            if (date != null && doc.get("prescription_date_raw") == null) updates["prescription_date_raw"] = date
-                            val dateTimestamp = ScanCloudFields.timestamp(date)
-                            if (dateTimestamp != null && doc.get("prescription_date") == null) updates["prescription_date"] = dateTimestamp
-                            if (doc.get("medex_product_ids") == null && localMedicines.any { !it.medexProductId.isNullOrBlank() }) {
-                                updates["medex_product_ids"] = ScanCloudFields.encodeIds(localMedicines)
+                    val complete = try {
+                        firestore.runTransaction { transaction ->
+                            check(auth.currentUser?.uid == uid)
+                            val doc = transaction.get(ref)
+                            if (!doc.exists() || doc.getString("createdByUid") != uid || doc.getString("scanId") != rx.scanId ||
+                                doc.getString("doctorName") != ScanCloudFields.boundedText(rx.doctorName, 200) ||
+                                doc.getString("doctorSpecialty") != ScanCloudFields.boundedText(rx.doctorSpecialty, 200) ||
+                                doc.getString("territory") != ScanCloudFields.boundedText(rx.territory, 200) ||
+                                !ScanCloudFields.sameMedicines(doc.get("medicines"), localMedicines, requireCompany = false) ||
+                                !ScanCloudFields.compatibleMetadata(doc, rx.prescriptionDate, localMedicines) ||
+                                (doc.contains("captureTimestamp") && (doc.get("captureTimestamp") as? Timestamp)?.toDate()?.time != rx.createdAt)) {
+                                false
+                            } else {
+                                val updates = mutableMapOf<String, Any>()
+                                val date = ScanCloudFields.boundedRawDate(rx.prescriptionDate)
+                                if (date != null && doc.get("prescription_date_raw") == null) updates["prescription_date_raw"] = date
+                                val dateTimestamp = ScanCloudFields.timestamp(rx.prescriptionDate)
+                                if (dateTimestamp != null && doc.get("prescription_date") == null) updates["prescription_date"] = dateTimestamp
+                                if (doc.get("medex_product_ids") == null && localMedicines.any { !it.medexProductId.isNullOrBlank() }) {
+                                    val encoded = ScanCloudFields.encodeIds(localMedicines)
+                                    if (encoded.length <= 32_000) updates["medex_product_ids"] = encoded
+                                }
+                                if (updates.isNotEmpty()) transaction.update(ref, updates)
+                                true
                             }
-                            if (updates.isNotEmpty()) transaction.update(ref, updates)
-                            true
-                        }
-                    }.await()
+                        }.await()
+                    } catch (e: FirebaseFirestoreException) {
+                        if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                        false
+                    }
                     if (complete && auth.currentUser?.uid == uid) dao.markMetadataSynced(uid, company, rx.id, rx.scanId)
                 }
                 if (rows.size < 100) break

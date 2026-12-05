@@ -279,10 +279,10 @@ fun AsmAnalyticsScreen(vm: AsmDashboardViewModel, analytics: AnalyticsViewModel,
                 MetricTile("Today / Week", "${kpis.totalPrescriptions.today} / ${kpis.totalPrescriptions.week}", Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("Identified Medicines", items.count().toString(), Modifier.weight(1f))
+                MetricTile("Identified Medicines", identifiedItems.count().toString(), Modifier.weight(1f))
                 MetricTile("Active Doctors", doctors.toString(), Modifier.weight(1f))
             }
-            Text(if (ownCompany.isNotBlank() && items.isNotEmpty()) "Market Share · $ownCompany: ${String.format(java.util.Locale.US, "%.1f%%", kpis.marketShare.percentage)}" else "Market Share: unavailable", style = MaterialTheme.typography.bodySmall)
+            Text(if (ownCompany.isNotBlank() && identifiedItems.isNotEmpty()) "Market Share · $ownCompany: ${String.format(java.util.Locale.US, "%.1f%%", kpis.marketShare.percentage)}" else "Market Share: unavailable", style = MaterialTheme.typography.bodySmall)
         } }
         MlxCard(shape = 18.dp, borderColor = androidx.compose.ui.graphics.Color(0xFFE2E8F0)) { Column {
             Text("Most Prescribed Medicines", style = MaterialTheme.typography.titleMedium)

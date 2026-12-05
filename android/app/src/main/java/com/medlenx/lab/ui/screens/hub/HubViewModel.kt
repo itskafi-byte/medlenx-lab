@@ -157,20 +157,24 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     /** The rows the index tab lists: search hits when querying, else the slice. */
     fun indexRows(): List<MedexProduct> = searchResults ?: browse().results
 
+    private var searchJob: kotlinx.coroutines.Job? = null
+
     fun updateBrowseCategory(value: String) {
         browseCategory = value
+        searchJob?.cancel()
         searchResults = null
     }
 
     /** Blank query falls back to the curated slice rather than searching for "". */
     fun searchIndex(query: String) {
         indexQuery = query
+        searchJob?.cancel()
         val q = query.trim()
         if (q.isEmpty()) {
             searchResults = null
             return
         }
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             searchResults = scanRepository.searchCatalogue(q, 40).map { it.toProduct() }
         }
     }

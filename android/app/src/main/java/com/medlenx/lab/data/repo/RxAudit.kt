@@ -168,11 +168,11 @@ object RxAudit {
             for (line in lines) {
                 val own = ownCompany.isNotBlank() && sameCompanyLoose(line.company, ownCompany)
                 val row = listOf(
-                    line.brand,
-                    line.strength,
-                    line.type,
-                    line.generic,
-                    line.company.orEmpty(),
+                    PyCsv.sanitizeFormula(line.brand),
+                    PyCsv.sanitizeFormula(line.strength),
+                    PyCsv.sanitizeFormula(line.type),
+                    PyCsv.sanitizeFormula(line.generic),
+                    PyCsv.sanitizeFormula(line.company.orEmpty()),
                     line.confidencePercent.toString(),
                     if (own) "Own" else "Competitor",
                 )

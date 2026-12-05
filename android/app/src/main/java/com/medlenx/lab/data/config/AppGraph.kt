@@ -1,6 +1,7 @@
 package com.medlenx.lab.data.config
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,7 +73,9 @@ class AppGraph private constructor(
                 httpClient = MedLenXVlClient.defaultHttpClient(),
                 json = json,
             )
-            val catalogue = AssetCatalogue(appContext, json, db.medexDao())
+            val catalogue = AssetCatalogue(appContext, json, db.medexDao()) { block ->
+                db.withTransaction { block() }
+            }
             val networkObserver = NetworkConnectivityObserver(appContext)
             return AppGraph(
                 json = json,

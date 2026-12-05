@@ -321,7 +321,7 @@ interface PrescriptionDao {
                p.created_at AS createdAt
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since
         """
     )
     suspend fun scannedSince(currentUid: String, since: Long): List<ScannedItemRow>
@@ -379,7 +379,7 @@ interface PrescriptionDao {
         FROM scanned_medicines sm
         INNER JOIN prescriptions p ON sm.prescription_id = p.id
         LEFT JOIN doctors d ON p.doctor_id = d.id
-        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
+        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND p.created_at >= :since AND IFNULL(p.doctor_name, '') != ''
         """
     )
     suspend fun stewardshipRows(currentUid: String, since: Long): List<StewardshipRow>

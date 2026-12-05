@@ -144,12 +144,38 @@ class FieldSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
                 for (r in dao.pendingMpoReports(uid, company)) {
                     if (r.managerUid.isBlank() || r.managerUid != member.managerUid || r.cloudId != uid + "_" + r.reportDate) continue
-                    send("dcr_reports", r.cloudId, mapOf("createdByUid" to uid, "mpoUid" to uid, "managerUid" to r.managerUid,
-                        "reportDate" to r.reportDate, "morningDoctorCalls" to r.morningDoctorCalls, "eveningDoctorCalls" to r.eveningDoctorCalls,
-                        "pharmacyVisitsCount" to r.pharmacyVisitsCount, "rxScannedCount" to r.rxScannedCount,
-                        "ordersBookedBdt" to r.ordersBookedBdt, "marketFeedback" to r.marketFeedback, "status" to r.status,
-                        "submittedAt" to r.submittedAt), merge = true) { state ->
-                        if (dao.reportById(r.id) == r) dao.saveReport(r.copy(syncStatus = state))
+                    val ref = root.collection("dcr_reports").document(r.cloudId)
+                    val existing = runCatching { ref.get(Source.SERVER).await() }.getOrNull()
+                    if (existing != null && existing.exists() && existing.getString("status") == "REVIEWED" &&
+                        existing.getString("createdByUid") == uid && existing.getString("managerUid") == r.managerUid) {
+                        db.withTransaction {
+                            check(auth.currentUser?.uid == uid)
+                            if (dao.reportById(r.id) == r) {
+                                dao.saveReport(r.copy(status = "REVIEWED", asmFeedback = existing.getString("asmFeedback").orEmpty(),
+                                    reviewedAt = (existing.get("reviewedAt") as? com.google.firebase.Timestamp)?.toDate()?.time
+                                        ?: (existing.get("reviewedAt") as? Number)?.toLong(),
+                                    syncStatus = "UPLOADED"))
+                            }
+                            check(auth.currentUser?.uid == uid)
+                        }
+                        continue
+                    }
+                    if (existing != null && existing.exists()) {
+                        send("dcr_reports", r.cloudId, mapOf(
+                            "morningDoctorCalls" to r.morningDoctorCalls, "eveningDoctorCalls" to r.eveningDoctorCalls,
+                            "pharmacyVisitsCount" to r.pharmacyVisitsCount, "rxScannedCount" to r.rxScannedCount,
+                            "ordersBookedBdt" to r.ordersBookedBdt, "marketFeedback" to r.marketFeedback, "status" to r.status,
+                            "submittedAt" to r.submittedAt), update = true) { state ->
+                            if (dao.reportById(r.id) == r) dao.saveReport(r.copy(syncStatus = state))
+                        }
+                    } else {
+                        send("dcr_reports", r.cloudId, mapOf("createdByUid" to uid, "mpoUid" to uid, "managerUid" to r.managerUid,
+                            "reportDate" to r.reportDate, "morningDoctorCalls" to r.morningDoctorCalls, "eveningDoctorCalls" to r.eveningDoctorCalls,
+                            "pharmacyVisitsCount" to r.pharmacyVisitsCount, "rxScannedCount" to r.rxScannedCount,
+                            "ordersBookedBdt" to r.ordersBookedBdt, "marketFeedback" to r.marketFeedback, "status" to r.status,
+                            "submittedAt" to r.submittedAt), merge = true) { state ->
+                            if (dao.reportById(r.id) == r) dao.saveReport(r.copy(syncStatus = state))
+                        }
                     }
                 }
             } else if (member.role == UserRole.AM_ASM) {

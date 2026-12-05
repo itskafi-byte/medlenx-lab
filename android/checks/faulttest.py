@@ -165,9 +165,9 @@ FAULTS: list[tuple[str, str, str, str, str, str]] = [
     (
         "an inlined filter fragment with one clause changed",
         "roomcheck.py", DAOS,
-        """        WHERE p.user_id = :currentUid AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
+        """        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
           AND (:district IS NULL OR :district = '' OR p.district = :district)""",
-        """        WHERE p.user_id = :currentUid AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
+        """        WHERE p.user_id = :currentUid AND (p.creator_uid = '' OR p.creator_uid = :currentUid) AND (p.is_duplicate = 0 OR p.duplicate_approved = 1) AND sm.generic != '' AND IFNULL(p.doctor_specialty, '') != ''
           AND (:district IS NULL OR :district = '' OR p.upazila = :district)""",
         # The reported `found:` line has to carry the drift itself, not just a count.
         "p.upazila = :district",
@@ -176,8 +176,10 @@ FAULTS: list[tuple[str, str, str, str, str, str]] = [
         "an inlined filter fragment that lost its last clause",
         "roomcheck.py", DAOS,
         "          AND (:source IS NULL OR :source = '' OR p.prescription_source = :source)\n"
-        "        GROUP BY sm.brand_name, sm.company_name",
-        "        GROUP BY sm.brand_name, sm.company_name",
+        "        GROUP BY sm.brand_name\n"
+        "        ORDER BY captureCount DESC",
+        "        GROUP BY sm.brand_name\n"
+        "        ORDER BY captureCount DESC",
         "filter fragment matches no known variant",
     ),
     # ── migrationcheck.py ────────────────────────────────────────────────────
@@ -353,11 +355,11 @@ FAULTS: list[tuple[str, str, str, str, str, str]] = [
         # delegates. The property the `by` belonged to is gone, so the import is dead.
         "a getValue import with no delegated property to serve",
         "imports.py",
-        # HubScreen has one delegated property: removing the `by` leaves
+        # AuditActionControls has one delegated property: removing the `by` leaves
         # the import with nothing to serve.
-        "android/app/src/main/java/com/medlenx/lab/ui/screens/hub/HubScreen.kt",
-        "var tabIndex by rememberSaveable { mutableIntStateOf(0) }",
-        "var tabIndex = rememberSaveable { mutableIntStateOf(0) }",
+        "android/app/src/main/java/com/medlenx/lab/ui/screens/rx/AuditActionControls.kt",
+        "var confirm by remember { mutableStateOf(false) }",
+        "var confirm = remember { mutableStateOf(false) }",
         "no delegated property",
     ),
     (

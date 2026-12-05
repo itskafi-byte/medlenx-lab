@@ -27,7 +27,13 @@ class AssetCatalogue(
     private val context: Context,
     private val json: Json,
     private val medexDao: MedexDao,
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) {
+
+    companion object {
+        /** Bundled `medex_full.json` contains 25,105 distinct SKU records. */
+        internal const val EXPECTED_CATALOGUE_COUNT = 25_105
+    }
 
     private val _state = MutableStateFlow(CatalogueState.NotStarted)
     val state: StateFlow<CatalogueState> = _state
@@ -63,7 +69,7 @@ class AssetCatalogue(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val existing = medexDao.count()
-                    if (existing > 0 && !force) {
+                    if (existing >= EXPECTED_CATALOGUE_COUNT && !force) {
                         _recordCount.value = existing
                         _state.value = CatalogueState.Ready
                         return@runCatching
@@ -76,9 +82,12 @@ class AssetCatalogue(
                         return@runCatching
                     }
 
-                    // Batched insert keeps the transaction log and peak memory bounded.
-                    products.chunked(2_000).forEach { chunk ->
-                        medexDao.insertAll(chunk.map { it.toEntity() })
+                    // Single Room transaction across chunked upserts prevents a process
+                    // kill mid-import from leaving a truncated catalogue in SQLite.
+                    runInTransaction {
+                        products.chunked(2_000).forEach { chunk ->
+                            medexDao.insertAll(chunk.map { it.toEntity() })
+                        }
                     }
                     _recordCount.value = medexDao.count()
                     _state.value = CatalogueState.Ready

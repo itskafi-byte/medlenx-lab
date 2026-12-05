@@ -44,8 +44,12 @@ internal object ScanCloudFields {
         }
     }
 
+    fun boundedText(value: String?, maxLen: Int): String = value.orEmpty().take(maxLen)
+
+    fun boundedRawDate(value: String?): String? = value?.takeIf { it.isNotBlank() }?.take(1000)
+
     fun duplicateMap(rx: PrescriptionEntity): Map<String, Any?> = mapOf(
-        "imageHash" to rx.imageHash.orEmpty(), "contentFingerprint" to rx.contentFingerprint,
+        "imageHash" to rx.imageHash.orEmpty().take(128), "contentFingerprint" to rx.contentFingerprint.take(128),
         "isDuplicate" to rx.isDuplicate, "duplicateOfScanId" to rx.duplicateOfScanId?.takeIf {
             it.matches(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
         },
@@ -53,19 +57,22 @@ internal object ScanCloudFields {
     )
 
     fun medicineMap(med: ScannedMedicineEntity): Map<String, Any?> = mapOf(
-        "brand" to med.brandName, "generic" to med.generic, "confidence" to med.confidenceScore,
+        "brand" to med.brandName, "generic" to med.generic,
+        "confidence" to (med.confidenceScore.takeIf { it.isFinite() } ?: 0.0),
         "company" to med.companyName.orEmpty(), "medex_product_id" to med.medexProductId,
     )
 
     /** Old documents have no IDs. Compare the immutable original fields, in line order. */
     fun sameMedicines(raw: Any?, meds: List<ScannedMedicineEntity>, requireCompany: Boolean = true): Boolean {
         val cloud = raw as? List<*> ?: return false
-        if (cloud.size != meds.size) return false
-        return cloud.zip(meds).all { (value, med) ->
+        val bounded = meds.take(100)
+        if (cloud.size != bounded.size) return false
+        return cloud.zip(bounded).all { (value, med) ->
             val row = value as? Map<*, *> ?: return@all false
             val cloudId = row["medex_product_id"] as? String
+            val expectedConf = med.confidenceScore.takeIf { it.isFinite() } ?: 0.0
             row["brand"] == med.brandName && row["generic"] == med.generic &&
-                (row["confidence"] as? Number)?.toDouble() == med.confidenceScore &&
+                (row["confidence"] as? Number)?.toDouble() == expectedConf &&
                 (!requireCompany || row["company"] == med.companyName.orEmpty()) &&
                 (cloudId == null || med.medexProductId == null || cloudId == med.medexProductId)
         }
@@ -75,7 +82,8 @@ internal object ScanCloudFields {
         val rawDate = doc.get("prescription_date_raw")
         if (rawDate != null && rawDate !is String) return false
         val cloudDate = rawDate as? String
-        if (!date.isNullOrBlank() && cloudDate != null && date != cloudDate) return false
+        val boundedDate = boundedRawDate(date)
+        if (boundedDate != null && cloudDate != null && boundedDate != cloudDate) return false
         val timeValue = doc.get("prescription_date")
         if (timeValue != null && timeValue !is Timestamp && timeValue !is Number) return false
         val cloudMillis = when (timeValue) {
@@ -89,16 +97,17 @@ internal object ScanCloudFields {
         val parallel = doc.get("medex_product_ids")
         if (parallel != null && parseIds(parallel, raw.size) == null) return false
         val cloudIds = ids(doc, raw)
-        if (cloudIds.size != medicines.size) return false
-        return medicines.indices.all { i ->
-            val local = medicines[i].medexProductId
+        val bounded = medicines.take(100)
+        if (cloudIds.size != bounded.size) return false
+        return bounded.indices.all { i ->
+            val local = bounded[i].medexProductId
             val remote = cloudIds[i]
             local.isNullOrBlank() || (remote == null && parallel == null) || local == remote
         }
     }
 
     fun encodeIds(medicines: List<ScannedMedicineEntity>): String = org.json.JSONArray().apply {
-        medicines.forEach { put(it.medexProductId ?: org.json.JSONObject.NULL) }
+        medicines.take(100).forEach { put(it.medexProductId ?: org.json.JSONObject.NULL) }
     }.toString()
 
     private fun parseIds(value: Any?, expected: Int): List<String?>? = runCatching {

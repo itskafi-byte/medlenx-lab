@@ -96,8 +96,11 @@ class LocationRepository(
         val now = SystemClock.elapsedRealtimeNanos()
         val location = providers(manager).mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-        }.filter { it.elapsedRealtimeNanos > 0 && now >= it.elapsedRealtimeNanos && now - it.elapsedRealtimeNanos <= 300_000_000_000L }
-            .maxByOrNull { it.elapsedRealtimeNanos } ?: return@withContext null
+        }.filter {
+            it.elapsedRealtimeNanos > 0 && now >= it.elapsedRealtimeNanos &&
+                now - it.elapsedRealtimeNanos <= 300_000_000_000L &&
+                isValidCoordinate(it.latitude, it.longitude)
+        }.maxByOrNull { it.elapsedRealtimeNanos } ?: return@withContext null
         GpsFix(location.latitude, location.longitude)
     }
 
@@ -117,13 +120,19 @@ class LocationRepository(
                         val signal = CancellationSignal()
                         continuation.invokeOnCancellation { signal.cancel() }
                         manager.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(context)) { location ->
-                            if (continuation.isActive) continuation.resume(location?.takeIf { it.elapsedRealtimeNanos >= requestedAt }?.let { GpsFix(it.latitude, it.longitude) })
+                            if (continuation.isActive) continuation.resume(
+                                location?.takeIf { it.elapsedRealtimeNanos >= requestedAt && isValidCoordinate(it.latitude, it.longitude) }
+                                    ?.let { GpsFix(it.latitude, it.longitude) }
+                            )
                         }
                     } else {
                         val listener = object : LocationListener {
                             override fun onLocationChanged(location: Location) {
                                 runCatching { manager.removeUpdates(this) }
-                                if (continuation.isActive) continuation.resume(location.takeIf { it.elapsedRealtimeNanos >= requestedAt }?.let { GpsFix(it.latitude, it.longitude) })
+                                if (continuation.isActive) continuation.resume(
+                                    location.takeIf { it.elapsedRealtimeNanos >= requestedAt && isValidCoordinate(it.latitude, it.longitude) }
+                                        ?.let { GpsFix(it.latitude, it.longitude) }
+                                )
                             }
                             @Deprecated("platform callback")
                             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
@@ -210,10 +219,15 @@ class LocationRepository(
     suspend fun exifFix(file: File): GpsFix? = withContext(Dispatchers.IO) {
         runCatching {
             ExifInterface(file).getLatLong()
-                ?.takeIf { it.size >= 2 }
+                ?.takeIf { it.size >= 2 && isValidCoordinate(it[0], it[1]) }
                 ?.let { GpsFix(it[0], it[1], GpsSource.PhotoExif) }
         }.getOrNull()
     }
+
+    private fun isValidCoordinate(lat: Double, lng: Double): Boolean =
+        lat.isFinite() && lng.isFinite() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            !(kotlin.math.abs(lat) < 1e-6 && kotlin.math.abs(lng) < 1e-6)
 
     suspend fun verdict(
         officerTerritory: String,

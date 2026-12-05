@@ -161,10 +161,17 @@ class TeamViewModel(application: Application) : AndroidViewModel(application) {
                 // `init` kicks off the first load, and reading the stale field
                 // would silently tier every brand against the Python default
                 // company instead of the officer's own.
-                val ownCompany = app.graph.profileDao.current(currentUid)?.company.orEmpty()
+                val rawCompany = app.graph.profileDao.current(currentUid)?.company
+                val resolvedOwn = com.medlenx.lab.data.repo.MedicineMatcher.resolveOwnCompany(rawCompany)
+                val ownCompany = if (resolvedOwn.confirmed) {
+                    app.graph.database.manufacturerAliasDao().canonicalFor(resolvedOwn.name) ?: resolvedOwn.name
+                } else ""
                 ownCompanyUsed = ownCompany
-                // A blank company must never become LIKE '%%'.
+                // A blank or wildcard-only company must never become LIKE '%%'.
                 val ownToken = ownCompany.split(" ").first()
+                    .replace("%", "")
+                    .replace("_", "")
+                    .trim { !it.isLetterOrDigit() }
                 tierRows = prescriptionDao.doctorTierRows(currentUid,
                     since = since,
                     ownLike = if (ownToken.isBlank()) "" else "%$ownToken%",

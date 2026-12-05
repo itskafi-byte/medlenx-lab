@@ -41,6 +41,10 @@ object PyCsv {
     /** What `rx_audit.py:153` passes as `lineterminator`. */
     const val LF = "\n"
 
+    /** Spreadsheet applications treat leading '=', '+', '-', '@', TAB or CR as formulas. */
+    fun sanitizeFormula(value: String): String =
+        if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@', '\t', '\r')) "'$value" else value
+
     /** One row, terminator included, with every field escaped. */
     fun row(fields: List<String>, lineTerminator: String = CRLF): String =
         fields.joinToString(",") { escape(it) } + lineTerminator

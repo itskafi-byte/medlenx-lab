@@ -122,8 +122,13 @@ fun CameraViewfinder(onClose: () -> Unit, onCaptured: (Bitmap) -> Unit) {
                                         buffer.get(bytes)
                                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bitmap ->
                                             val rotation = image.imageInfo.rotationDegrees
-                                            if (rotation == 0) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
-                                                Matrix().apply { postRotate(rotation.toFloat()) }, true).also { if (it !== bitmap) bitmap.recycle() }
+                                            if (rotation == 0) bitmap else try {
+                                                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
+                                                    Matrix().apply { postRotate(rotation.toFloat()) }, true).also { if (it !== bitmap) bitmap.recycle() }
+                                            } catch (t: Throwable) {
+                                                bitmap.recycle()
+                                                throw t
+                                            }
                                         }
                                     }
                                 } catch (_: OutOfMemoryError) { null }
@@ -133,6 +138,8 @@ fun CameraViewfinder(onClose: () -> Unit, onCaptured: (Bitmap) -> Unit) {
                                         busy = false
                                         if (prepared == null) error = "Could not process the photo. Please try again."
                                         else onCaptured(prepared)
+                                    } else {
+                                        prepared?.recycle()
                                     }
                                 }
                             }

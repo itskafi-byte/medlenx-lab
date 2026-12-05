@@ -556,8 +556,10 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
         load()
         viewModelScope.launch {
             app.graph.profileDao.observe(currentUid).collect {
-                val company = it?.company.orEmpty()
-                currentCompanyName = app.graph.database.manufacturerAliasDao().canonicalFor(company) ?: company
+                val resolved = MedicineMatcher.resolveOwnCompany(it?.company)
+                currentCompanyName = if (resolved.confirmed) {
+                    app.graph.database.manufacturerAliasDao().canonicalFor(resolved.name) ?: resolved.name
+                } else ""
             }
         }
         viewModelScope.launch {
@@ -607,8 +609,11 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
                 val span = filterSpan()
                 val since = now - span
                 val prevStart = since - span
-                val profileCompany = app.graph.profileDao.current(currentUid)?.company.orEmpty()
-                val ownCompany = app.graph.database.manufacturerAliasDao().canonicalFor(profileCompany) ?: profileCompany
+                val profileCompany = app.graph.profileDao.current(currentUid)?.company
+                val resolvedOwn = MedicineMatcher.resolveOwnCompany(profileCompany)
+                val ownCompany = if (resolvedOwn.confirmed) {
+                    app.graph.database.manufacturerAliasDao().canonicalFor(resolvedOwn.name) ?: resolvedOwn.name
+                } else ""
                 val itemsTotal = prescriptionDao.itemCountSince(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source)
                 kpis = AnalyticsMetrics.dashboardKpis(
                     totalToday = prescriptionDao.prescriptionCountSince(currentUid, startOfToday(), f.district, f.territory, f.specialty, f.mrId, f.source),
@@ -672,8 +677,11 @@ class AnalyticsViewModel(application: Application) : AndroidViewModel(applicatio
         leaderJob = viewModelScope.launch {
             try {
                 val since = period.startMillis()
-                val profileCompany = app.graph.profileDao.current(currentUid)?.company.orEmpty()
-                val ownCompany = app.graph.database.manufacturerAliasDao().canonicalFor(profileCompany) ?: profileCompany
+                val profileCompany = app.graph.profileDao.current(currentUid)?.company
+                val resolvedOwn = MedicineMatcher.resolveOwnCompany(profileCompany)
+                val ownCompany = if (resolvedOwn.confirmed) {
+                    app.graph.database.manufacturerAliasDao().canonicalFor(resolvedOwn.name) ?: resolvedOwn.name
+                } else ""
                 val events = prescriptionDao.doctorLeaderEvents(currentUid, since, f.district, f.territory, f.specialty, f.mrId, f.source)
                 val aliases = app.graph.database.manufacturerAliasDao().allAliases().associate { it.aliasString.trim().lowercase(java.util.Locale.ROOT) to it.canonicalCompanyId }
                 val grouped = DoctorGrouping.group(events.map { event ->

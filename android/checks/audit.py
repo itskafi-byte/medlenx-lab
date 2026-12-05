@@ -306,14 +306,20 @@ def check_named_arguments(decls):
 
             # Resolve overloads by receiver where one is written (Object.method(..)).
             # A camelCase receiver such as `scanRepository.` is an instance, not a
-            # type, so it must not be treated as a receiver qualifier.
+            # type, so it must not be treated as a receiver qualifier, UNLESS it
+            # narrows against a top-level function of the same name (`locationRepository.verdict`).
             receiver = None
+            has_instance_receiver = bool(re.search(r'\.\s*$', prev))
             rm = re.match(r'.*\b([A-Z]\w*)\.$', prev)
             if rm and not re.search(r'[a-z][A-Z]', rm.group(1)):
                 receiver = rm.group(1)
             cands = decls[name]
-            pick = [c for c in cands if c[3] == receiver] if receiver else \
-                   [c for c in cands if c[3] is None]
+            if receiver:
+                pick = [c for c in cands if c[3] == receiver]
+            elif has_instance_receiver:
+                pick = [c for c in cands if c[3] is not None]
+            else:
+                pick = [c for c in cands if c[3] is None]
             if not pick:
                 pick = cands
             if len({tuple(c[0]) for c in pick}) > 1:
@@ -363,7 +369,7 @@ def check_viewmodel_members():
             known = members.get(cls)
             if not known:
                 continue
-            for m in re.finditer(r'\b' + re.escape(var) + r'(?:\.|::)(\w+)', text):
+            for m in re.finditer(r'(?<![\w.])' + re.escape(var) + r'(?:\.|::)(\w+)', text):
                 member = m.group(1)
                 if member in known:
                     continue
@@ -384,13 +390,14 @@ def read(path):
 
 
 def entity_tables():
-    """tableName -> set of column names, parsed out of the @Entity classes."""
+    """tableName -> set of column names, parsed out of @Entity and @Fts4 classes."""
     path = os.path.join(SRC, 'data', 'local', 'Entities.kt')
     if not os.path.exists(path):
         return {}
     text = read(path)
     tables = {}
-    for m in re.finditer(r'@Entity\(', text):
+    for m in re.finditer(r'@(Entity|Fts4)\(', text):
+        kind = m.group(1)
         open_idx = text.index('(', m.end() - 1)
         close_idx = match_paren(text, open_idx)
         if close_idx < 0:
@@ -404,7 +411,9 @@ def entity_tables():
         body_close = match_paren(text, body_open)
         body = text[body_open + 1:body_close]
         table = named.group(1) if named else cls.group(1)
-        cols = set()
+        cols = {'rowid', 'docid'}
+        if kind == 'Fts4':
+            cols.add(table)
         for pm in re.finditer(r'@ColumnInfo\(name\s*=\s*"(\w+)"\)|val\s+(\w+)\s*:', body):
             explicit, inferred = pm.group(1), pm.group(2)
             if explicit:
@@ -417,7 +426,10 @@ def entity_tables():
 
 def string_literals(expression):
     """Concatenate the string literals of a Kotlin expression, in order."""
-    return ''.join(re.findall(r'"((?:\\.|[^"\\])*)"', expression))
+    out = []
+    for m in re.finditer(r'"""(.*?)"""|"((?:\\.|[^"\\])*)"', expression, re.S):
+        out.append(m.group(1) if m.group(1) is not None else m.group(2))
+    return ''.join(out)
 
 
 SQL_KEYWORDS = {
@@ -427,7 +439,9 @@ SQL_KEYWORDS = {
     'group', 'limit', 'offset', 'select', 'from', 'true', 'false', 'exists',
     'escape', 'collate', 'nocase', 'where', 'inner', 'left', 'outer', 'join',
     'union', 'all', 'having', 'using', 'values', 'set', 'update', 'insert',
-    'into', 'delete', 'nulls', 'first', 'last', 'current_date', 'date',
+    'into', 'delete', 'nulls', 'first', 'last', 'current_date', 'date', 'match',
+    'trim', 'lower', 'upper', 'nullif', 'length', 'substr', 'replace', 'round',
+    'abs', 'with',
 }
 
 
@@ -476,24 +490,45 @@ def check_room_queries():
         sql = re.sub(r':\w+', ' ? ', sql)
         aliases = set(re.findall(r'\bas\s+(\w+)', low))
 
+        ctes = {}
+        for cm_cte in re.finditer(r'(?:\bwith\b|,)\s*(\w+)\s+as\s*\(', low):
+            cte_name = cm_cte.group(1)
+            c_open = low.index('(', cm_cte.end() - 1)
+            c_close = match_paren(low, c_open)
+            cte_body = low[c_open + 1:c_close] if c_close > c_open else ''
+            cte_cols = set(re.findall(r'\bas\s+(\w+)', cte_body))
+            for src_m in re.finditer(r'\b(?:from|join)\s+(\w+)', cte_body):
+                t = src_m.group(1)
+                if t in tables:
+                    cte_cols |= tables[t]
+                elif t in ctes:
+                    cte_cols |= ctes[t]
+            ctes[cte_name] = cte_cols
+
+        all_tables = dict(tables)
+        all_tables.update(ctes)
+
         scope = {}
         for tm in re.finditer(r'\b(?:from|join|update|into)\s+(\w+)(?:\s+(?:as\s+)?(\w+))?', low):
             table = tm.group(1)
             if table in ('select', 'where', 'set', 'values', 'dual'):
                 continue
-            if table not in tables:
+            if table not in all_tables:
                 report('room-query', daos, line, "unknown table '%s'" % table)
                 continue
-            scope[tm.group(2) or table] = table
+            alias_tok = tm.group(2)
+            if alias_tok in SQL_KEYWORDS:
+                alias_tok = None
+            scope[alias_tok or table] = table
         if not scope:
             continue
-        available = set().union(*(tables[t] for t in scope.values()))
+        available = set().union(*(all_tables[t] for t in scope.values()))
 
         for cm in re.finditer(r'\b(\w+)\.(\w+)\b', sql):
-            alias, column = cm.group(1), cm.group(2)
-            if alias in scope and column not in tables[scope[alias]]:
+            alias, column = cm.group(1).lower(), cm.group(2).lower()
+            if alias in scope and column not in all_tables[scope[alias]]:
                 report('room-query', daos, line,
-                       "no column '%s' on table '%s'" % (column, scope[alias]))
+                       "no column '%s' on table '%s'" % (cm.group(2), scope[alias]))
 
         for kw in ('where', 'order by', 'group by', 'on', 'set'):
             for seg in re.finditer(
@@ -503,7 +538,7 @@ def check_room_queries():
                                       seg.group(1)):
                     word = cm.group(1)
                     if (word in available or word in SQL_KEYWORDS or word in scope
-                            or word in aliases or word in tables):
+                            or word in aliases or word in all_tables):
                         continue
                     report('room-query', daos, line,
                            "unresolved identifier '%s'" % word)

@@ -49,9 +49,7 @@ object AnalyticsExportManager {
             file.bufferedWriter(Charsets.UTF_8).use { out ->
                 out.write(PyCsv.row(listOf("Date", "Doctor Name", "Specialty", "Medicine Name", "Manufacturer")))
                 rows.forEach { row ->
-                    // Spreadsheet applications treat these leading characters as formulas.
-                    fun safe(s: String): String = if (s.trimStart().firstOrNull() in listOf('=', '+', '-', '@', '\t', '\r')) "'$s" else s
-                    out.write(PyCsv.row(listOf(date.format(Date(row.createdAt)), row.doctorName, row.specialty, row.medicine, row.manufacturer).map(::safe)))
+                    out.write(PyCsv.row(listOf(date.format(Date(row.createdAt)), row.doctorName, row.specialty, row.medicine, row.manufacturer).map(PyCsv::sanitizeFormula)))
                 }
             }
             return file
