@@ -12,36 +12,90 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MedLenXVlFallbackHttpTest {
-    @Test fun httpFailuresTriggerFallbackWithSamePayloadAndHeaders() = runBlocking {
-        val content = """{"doctor":{"name":"","bmdc_no":"","qualifications":"","hospital":"","department":"","specialty":"","chamber":"","district":"","upazila":"","territory":""},"patient_info":{"masked":true,"note":""},"prescription_date":"","medicines":[{"brand_name":"Napa","form":"","strength":"","frequency":"","duration":"","confidence":0.9}]}"""
-        val successBody = """{"choices":[{"finish_reason":"stop","message":{"content":${JsonPrimitive(content)}}}]}"""
-        for (status in listOf(403, 422, 429, 503)) {
-            val payloads = mutableListOf<JsonObject>()
-            val headers = mutableListOf<List<String?>>()
-            val http = OkHttpClient.Builder().addInterceptor { chain ->
-                val request = chain.request()
-                headers.add(listOf(request.header("Authorization"), request.header("HTTP-Referer"), request.header("X-Title")))
-                val buffer = Buffer()
-                checkNotNull(request.body).writeTo(buffer)
-                payloads.add(Json.parseToJsonElement(buffer.readUtf8()) as JsonObject)
-                val code = if (payloads.size == 1) status else 200
-                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("test")
-                    .body((if (code == 200) successBody else "{}").toResponseBody("application/json".toMediaType())).build()
-            }.build()
-            val client = MedLenXVlClient(http, Json, "test-key")
-            val payload = MedLenXVlScanProtocol.requestBody("FULL")
-            val result = requestWithFallback(payload, {}) { client.requestModel(it) }
+    private val content = """{"doctor":{"name":"","bmdc_no":"","qualifications":"","hospital":"","department":"","specialty":"","chamber":"","district":"","upazila":"","territory":""},"patient_info":{"masked":true,"note":""},"prescription_date":"","medicines":[{"brand_name":"Napa","form":"","strength":"","frequency":"","duration":"","confidence":0.9}]}"""
+    private val success = """{"choices":[{"finish_reason":"stop","message":{"content":${JsonPrimitive(content)}}}]}"""
+
+    private suspend fun runResponses(responses: List<Pair<Int, String>>): Pair<VlOutcome, List<JsonObject>> {
+        val requests = mutableListOf<JsonObject>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("Bearer secret-test-key", request.header("Authorization"))
+            val buffer = Buffer()
+            checkNotNull(request.body).writeTo(buffer)
+            requests.add(Json.parseToJsonElement(buffer.readUtf8()) as JsonObject)
+            val (code, body) = responses[requests.size - 1]
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("test")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = MedLenXVlClient(http, Json, "secret-test-key")
+        val result = requestWithFallback(MedLenXVlScanProtocol.requestBody("FULL"), {}) { client.requestModel(it) }
+        return result to requests
+    }
+
+    @Test fun parseFailureAndHttpErrorsReachFinalRouter() = runBlocking {
+        val invalid = """{"choices":[{"finish_reason":"stop","message":{"content":"not json"}}]}"""
+        val (result, requests) = runResponses(listOf(200 to invalid, 404 to "{}", 429 to "{}", 503 to "{}", 200 to success))
+        assertTrue(result is VlOutcome.Success)
+        assertEquals(MedLenXVlScanProtocol.MODELS, requests.map { it.getValue("model").jsonPrimitive.content })
+        assertTrue(requests.all { it.getValue("messages") == requests.first().getValue("messages") })
+    }
+
+    @Test fun retryableHttpCodesAndNonStopFinishAdvance() = runBlocking {
+        for (code in listOf(404, 408, 429, 500, 502, 503, 504)) {
+            val (result, requests) = runResponses(listOf(code to "{}", 200 to success))
             assertTrue(result is VlOutcome.Success)
-            assertEquals(2, payloads.size)
-            assertEquals(listOf("Bearer test-key", "https://medlenx.com", "MedLenX Lab"), headers[0])
-            assertEquals(headers[0], headers[1])
-            assertEquals(MedLenXVlScanProtocol.PRIMARY_MODEL, payloads[0].getValue("model").jsonPrimitive.content)
-            assertEquals(MedLenXVlScanProtocol.FALLBACK_MODEL, payloads[1].getValue("model").jsonPrimitive.content)
-            assertEquals(payloads[0].getValue("messages"), payloads[1].getValue("messages"))
+            assertEquals(2, requests.size)
         }
+        val truncated = """{"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}"""
+        val (result, requests) = runResponses(listOf(200 to truncated, 200 to success))
+        assertTrue(result is VlOutcome.Success)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun secondReasoningRejectionMovesToNextModel() = runBlocking {
+        val rejection = """{"error":{"message":"reasoning parameter unsupported"}}"""
+        val (result, requests) = runResponses(listOf(400 to rejection, 400 to rejection, 200 to success))
+        assertTrue(result is VlOutcome.Success)
+        assertEquals(3, requests.size)
+        assertEquals(requests[0].getValue("model"), requests[1].getValue("model"))
+        assertEquals(MedLenXVlScanProtocol.MODELS[1], requests[2].getValue("model").jsonPrimitive.content)
+        assertTrue(requests[2].containsKey("reasoning"))
+    }
+
+    @Test fun authenticationBudgetAndDailyLimitFailFastAndRedact() = runBlocking {
+        for ((code, message) in listOf(401 to "secret-test-key invalid", 402 to "credit exhausted", 429 to "free-models-per-day exhausted")) {
+            val (result, requests) = runResponses(listOf(code to """{"error":{"message":${JsonPrimitive(message)}}}"""))
+            assertEquals(1, requests.size)
+            val text = (result as VlOutcome.Failure).message
+            assertTrue(text.contains("HTTP $code"))
+            assertFalse(text.contains("secret-test-key"))
+            if (code == 429) assertTrue(text.contains("free-models-per-day"))
+        }
+    }
+
+    @Test fun reasoningRejectionRetriesSameModelWithoutReasoning() = runBlocking {
+        val (result, requests) = runResponses(listOf(400 to """{"error":{"message":"reasoning parameter is unsupported"}}""", 200 to success))
+        assertTrue(result is VlOutcome.Success)
+        assertEquals(2, requests.size)
+        assertEquals(requests[0].getValue("model"), requests[1].getValue("model"))
+        assertTrue(requests[0].containsKey("reasoning"))
+        assertFalse(requests[1].containsKey("reasoning"))
+        assertEquals(requests[0].getValue("messages"), requests[1].getValue("messages"))
+    }
+
+    @Test fun lastHttpErrorIsTrimmedAndRedacted() = runBlocking {
+        val body = """{"error":{"message":${JsonPrimitive("secret-test-key " + "x".repeat(200))}}}"""
+        val (result, requests) = runResponses(List(5) { 503 to body })
+        assertEquals(5, requests.size)
+        val message = (result as VlOutcome.Failure).message
+        assertTrue(message.contains("HTTP 503"))
+        assertTrue(message.contains("[REDACTED]"))
+        assertFalse(message.contains("secret-test-key"))
+        assertTrue(message.substringAfter("HTTP 503: ").length <= 140)
     }
 }

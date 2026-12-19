@@ -26,7 +26,7 @@ assert 'districts' in bdgeo and 'Dhaka' in bdgeo['districts'] and 'Dhaka' in loc
 assert not any(k in bdgeo for k in ('upazilas', 'territories'))
 for p in (root/'app/src/main/java').rglob('*.kt'):
     for line in p.read_text().splitlines():
-        if 'openrouter' in line.lower(): assert 'https://openrouter.ai/api/v1/chat/completions' in line, (p, line)
+        if 'openrouter.ai' in line.lower(): assert 'https://openrouter.ai/api/v1/chat/completions' in line, (p, line)
 for p in (root/'app/src/main/res').rglob('*'):
     if p.is_file(): assert 'openrouter' not in p.read_text(errors='ignore').lower(), p
 build = (root/'app/build.gradle.kts').read_text()

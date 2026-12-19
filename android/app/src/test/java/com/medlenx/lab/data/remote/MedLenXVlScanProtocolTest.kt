@@ -17,14 +17,14 @@ import org.junit.Test
 
 class MedLenXVlScanProtocolTest {
     @Test fun payloadContainsOneFullImage() {
-        assertEquals("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", MedLenXVlScanProtocol.FALLBACK_MODEL)
         val body = MedLenXVlScanProtocol.requestBody("FULL")
-        assertEquals("openrouter/free", body.getValue("model").jsonPrimitive.content)
+        assertEquals("google/gemma-4-31b-it:free", body.getValue("model").jsonPrimitive.content)
+        assertEquals("false", body.getValue("reasoning").jsonObject.getValue("enabled").jsonPrimitive.content)
         val message = body.getValue("messages").jsonArray.single().jsonObject
         assertEquals("user", message.getValue("role").jsonPrimitive.content)
         val parts = message.getValue("content").jsonArray
         assertEquals(2, parts.size)
-        assertEquals(setOf("model", "messages", "temperature", "max_tokens"), body.keys)
+        assertEquals(setOf("model", "messages", "temperature", "max_tokens", "reasoning"), body.keys)
         assertEquals("0.1", body.getValue("temperature").jsonPrimitive.content)
         assertEquals("4096", body.getValue("max_tokens").jsonPrimitive.content)
         assertEquals(setOf("role", "content"), message.keys)
@@ -40,61 +40,51 @@ class MedLenXVlScanProtocolTest {
         assertEquals(listOf("data:image/jpeg;base64,FULL"), urls)
     }
 
-    @Test fun primaryFailureRetriesIdenticalContentWithFallback() = runBlocking {
-        for (code in listOf(422, 429, 503)) {
-            val payload = MedLenXVlScanProtocol.requestBody("FULL")
-            val calls = mutableListOf<kotlinx.serialization.json.JsonObject>()
-            var logged = false
-            val success = VlOutcome.Success(VlScanResult(), "{}")
-            val result = requestWithFallback(payload, { logged = true }) { request ->
-                calls.add(request)
-                if (calls.size == 1) VlOutcome.Failure("HTTP $code") else success
-            }
-            assertEquals(success, result)
-            assertTrue(logged)
-            assertEquals(2, calls.size)
-            assertEquals(MedLenXVlScanProtocol.PRIMARY_MODEL, calls[0].getValue("model").jsonPrimitive.content)
-            assertEquals(MedLenXVlScanProtocol.FALLBACK_MODEL, calls[1].getValue("model").jsonPrimitive.content)
-            assertEquals(calls[0].getValue("messages"), calls[1].getValue("messages"))
+    @Test fun fullChainPreservesImageAndStopsOnFinalSuccess() = runBlocking {
+        val payload = MedLenXVlScanProtocol.requestBody("FULL")
+        val calls = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        val success = VlOutcome.Success(VlScanResult(), "{}")
+        var pauses = 0
+        val result = requestWithFallback(payload, { pauses++ }) { request ->
+            calls.add(request)
+            if (calls.size == 5) success else VlOutcome.Failure("failed", retryable = true)
         }
+        assertEquals(success, result)
+        assertEquals(listOf("google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "openrouter/free"), calls.map { it.getValue("model").jsonPrimitive.content })
+        assertEquals(4, pauses)
+        assertTrue(calls.all { it.getValue("messages") == payload.getValue("messages") })
     }
 
-    @Test fun successDoesNotRetryAndExceptionsDo() = runBlocking {
-        val payload = MedLenXVlScanProtocol.requestBody("FULL")
-        val success = VlOutcome.Success(VlScanResult(), "{}")
+    @Test fun networkExceptionAdvancesToNextModel() = runBlocking {
         var calls = 0
-        assertEquals(success, requestWithFallback(payload, {}) { calls++; success })
-        assertEquals(1, calls)
-        calls = 0
-        val failed = requestWithFallback(payload, {}) {
-            calls++
-            if (calls == 1) throw java.io.IOException("connection failed")
-            VlOutcome.Failure("fallback failed")
+        val success = VlOutcome.Success(VlScanResult(), "{}")
+        val result = requestWithFallback(MedLenXVlScanProtocol.requestBody("FULL"), {}) {
+            if (++calls == 1) throw java.io.IOException("timeout") else success
         }
+        assertEquals(success, result)
         assertEquals(2, calls)
-        assertTrue((failed as VlOutcome.Failure).message.contains("fallback failed"))
     }
 
     @Test fun cancellationNeverStartsFallback() = runBlocking {
-        val payload = MedLenXVlScanProtocol.requestBody("FULL")
         var calls = 0
         try {
-            requestWithFallback(payload, {}) { calls++; throw CancellationException("cancelled") }
+            requestWithFallback(MedLenXVlScanProtocol.requestBody("FULL"), {}) {
+                calls++; throw CancellationException("cancelled")
+            }
             throw AssertionError("Expected cancellation")
-        } catch (_: CancellationException) {
-            assertEquals(1, calls)
-        }
+        } catch (_: CancellationException) { assertEquals(1, calls) }
     }
 
     @Test fun cancellationDuringFallbackDelayNeverStartsFallback() = runBlocking {
-        val payload = MedLenXVlScanProtocol.requestBody("FULL")
         val primaryFailed = CompletableDeferred<Unit>()
         var calls = 0
         val job = launch {
-            requestWithFallback(payload, { primaryFailed.complete(Unit) }) {
-                calls++
-                VlOutcome.Failure("primary failed")
-            }
+            requestWithFallback(MedLenXVlScanProtocol.requestBody("FULL"), {
+                primaryFailed.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }) { calls++; VlOutcome.Failure("failed", retryable = true) }
         }
         primaryFailed.await()
         job.cancelAndJoin()

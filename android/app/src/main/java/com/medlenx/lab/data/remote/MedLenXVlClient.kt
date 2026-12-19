@@ -7,7 +7,9 @@ import com.medlenx.lab.BuildConfig
 import com.medlenx.lab.data.model.VlScanResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -32,7 +34,13 @@ import kotlin.coroutines.resumeWithException
 
 sealed class VlOutcome {
     data class Success(val result: VlScanResult, val rawContent: String) : VlOutcome()
-    data class Failure(val message: String, val retryable: Boolean = false) : VlOutcome()
+    data class Failure(
+        val message: String,
+        val retryable: Boolean = false,
+        val httpCode: Int? = null,
+        val providerMessage: String? = null,
+        val reasoningRejected: Boolean = false,
+    ) : VlOutcome()
     data object NoKey : VlOutcome()
 }
 
@@ -48,17 +56,14 @@ class MedLenXVlClient(
         return withoutKey.replace(providerName, "MedLenX VL", ignoreCase = true)
     }
     val hasKey get() = apiKey.isNotBlank()
-    val displayName get() = "Gemma 4 31B / Nemotron 3.5 Super VL"
+    val displayName get() = "MedLenX VL"
 
     suspend fun scanPrescription(bitmap: Bitmap): VlOutcome = withContext(Dispatchers.IO) {
         if (!hasKey) return@withContext VlOutcome.NoKey
         try {
             val fullImage = Base64.encodeToString(ImagePrep.bitmapUploadJpeg(bitmap), Base64.NO_WRAP)
             val payload = MedLenXVlScanProtocol.requestBody(fullImage)
-            requestWithFallback(payload, onPrimaryFailure = { _ ->
-                // Do not log request images or raw provider response bodies.
-                Log.e("MedLenXVlScan", "Primary model failed; trying free fallback")
-            }) { modelPayload -> requestModel(modelPayload) }
+            requestWithFallback(payload) { modelPayload -> requestModel(modelPayload) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: OutOfMemoryError) {
@@ -83,20 +88,37 @@ class MedLenXVlClient(
             val response = httpClient.newCall(request).awaitBody()
             val problem = MedLenXVlErrors.fromResponse(json, response.body, response.code)
             if (!response.isSuccessful || problem != null) {
-                val providerMessage = MedLenXVlErrors.providerMessage(json, response.body)
-                val redacted = providerMessage?.let(::redact)
-                Log.e("MedLenXVlScan", "HTTP ${response.code}; MedLenX VL error.message: ${redacted ?: "(not provided)"}")
-                return VlOutcome.Failure(problem?.message ?: "MedLenX VL request failed (HTTP ${response.code})", problem?.retryable ?: false)
+                // Redact before trimming so a key cannot be exposed by truncation.
+                val rawProviderMessage = MedLenXVlErrors.providerMessage(json, response.body)
+                val providerMessage = rawProviderMessage
+                    ?.let(::redact)?.replace(Regex("\\s+"), " ")?.trim()?.take(140)?.takeIf { it.isNotEmpty() }
+                val dailyLimit = response.code == 429 &&
+                    rawProviderMessage?.contains("free-models-per-day", ignoreCase = true) == true
+                val retryable = response.code in setOf(404, 408, 429, 500, 502, 503, 504) && !dailyLimit
+                Log.e("MedLenXVlScan", "HTTP ${response.code}; provider request failed")
+                return VlOutcome.Failure(
+                    message = problem?.message ?: "MedLenX VL request failed (HTTP ${response.code})",
+                    retryable = retryable,
+                    httpCode = response.code,
+                    providerMessage = providerMessage,
+                    reasoningRejected = response.code == 400 &&
+                        rawProviderMessage?.contains("reasoning", ignoreCase = true) == true,
+                )
             }
             return try {
                 val text = MedLenXVlScanProtocol.assistantText(json, response.body)
                 VlOutcome.Success(result = GeminiScanParser.parse(json, text), rawContent = text)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("MedLenXVlScan", "HTTP ${response.code}; invalid scan response")
-                VlOutcome.Failure("MedLenX VL returned an invalid scan response (HTTP ${response.code}).")
+                VlOutcome.Failure("MedLenX VL returned an invalid scan response (HTTP ${response.code}).", true, response.code)
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IOException) {
+            Log.e("MedLenXVlScan", "Network request failed")
+            return VlOutcome.Failure("MedLenX VL network request failed.", retryable = true)
         } catch (e: Exception) {
             val message = redact(e.localizedMessage ?: e.toString())
             Log.e("MedLenXVlScan", "API Error: $message")
@@ -114,12 +136,18 @@ class MedLenXVlClient(
 
 /** JSON contract for the OpenAI-compatible multimodal chat endpoint. */
 internal object MedLenXVlScanProtocol {
-    const val PRIMARY_MODEL = "openrouter/free"
-    const val FALLBACK_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    val MODELS = listOf(
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "openrouter/free",
+    )
     private const val PROMPT = """Read this full prescription page. Extract all prescribed medicine lines under Rx in top-to-bottom order; ignore clinic headers, patient labels and doctor letterhead. Never output patient identifiers and never infer a manufacturer. Exclude dosage-form prefixes such as Tab, Tab., Fab, Cap, Syp, Inj, Drop, Cream, Gel, Oint, Susp, Spray and Inhaler from brand_name; put only the clean brand in brand_name, such as Diamicron MR, and use form for the dosage form. Use empty strings for unknown text and 0 confidence for illegible names. Return only a JSON object with every field shown, and a medicines array of any length: {"doctor":{"name":"","bmdc_no":"","qualifications":"","hospital":"","department":"","specialty":"","chamber":"","district":"","upazila":"","territory":""},"patient_info":{"masked":true,"note":"Patient identifiers masked"},"prescription_date":"","medicines":[{"brand_name":"","form":"","strength":"","frequency":"","duration":"","confidence":0.0}]}. Confidence must be between 0.0 and 1.0. Read only what is visible."""
 
     fun requestBody(fullImage: String): JsonObject = buildJsonObject {
-        put("model", PRIMARY_MODEL)
+        put("model", MODELS.first())
+        put("reasoning", buildJsonObject { put("enabled", false) })
         put("temperature", 0.1)
         put("max_tokens", 4096)
         put("messages", buildJsonArray {
@@ -141,7 +169,7 @@ internal object MedLenXVlScanProtocol {
         val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
             ?: error("MedLenX VL returned no choices")
         val finish = (choice["finish_reason"] as? JsonPrimitive)?.contentOrNull
-        check(finish == null || finish == "stop") { "MedLenX VL did not complete the scan: $finish" }
+        check(finish == "stop") { "MedLenX VL did not complete the scan: $finish" }
         val message = choice["message"] as? JsonObject ?: error("MedLenX VL returned no message")
         val text = message["content"] as? JsonPrimitive ?: error("MedLenX VL returned no text")
         check(text.isString && text.content.isNotBlank()) { "MedLenX VL returned no text" }
@@ -149,28 +177,47 @@ internal object MedLenXVlScanProtocol {
     }
 }
 
-/** Retry once with the same content and the explicitly free fallback model. */
+/** Try the ordered models with the same image, stopping on account errors or cancellation. */
 internal suspend fun requestWithFallback(
     payload: JsonObject,
-    onPrimaryFailure: (VlOutcome.Failure) -> Unit,
+    pause: suspend () -> Unit = { delay(1000) },
     attempt: suspend (JsonObject) -> VlOutcome,
 ): VlOutcome {
     suspend fun safeAttempt(body: JsonObject): VlOutcome = try {
         attempt(body)
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
-        VlOutcome.Failure(e.localizedMessage ?: e.toString())
+    } catch (e: IOException) {
+        VlOutcome.Failure("MedLenX VL network request failed.", retryable = true)
     }
-    val primary = safeAttempt(payload)
-    if (primary !is VlOutcome.Failure) return primary
-    onPrimaryFailure(primary)
-    delay(2500) // Cancellable pause; a rate limit may still apply afterwards.
-    val fallbackPayload = JsonObject(payload + ("model" to JsonPrimitive(MedLenXVlScanProtocol.FALLBACK_MODEL)))
-    val fallback = safeAttempt(fallbackPayload)
-    return if (fallback is VlOutcome.Failure) {
-        VlOutcome.Failure("Primary: ${primary.message} Fallback: ${fallback.message}", fallback.retryable)
-    } else fallback
+
+    var lastHttpFailure: VlOutcome.Failure? = null
+    var lastFailure: VlOutcome.Failure? = null
+    for ((index, model) in MedLenXVlScanProtocol.MODELS.withIndex()) {
+        if (index > 0) pause()
+        currentCoroutineContext().ensureActive()
+        val body = JsonObject(payload + ("model" to JsonPrimitive(model)))
+        var outcome = safeAttempt(body)
+        if (outcome is VlOutcome.Failure && outcome.httpCode != null) lastHttpFailure = outcome
+        if (outcome is VlOutcome.Failure && outcome.reasoningRejected && body.containsKey("reasoning")) {
+            currentCoroutineContext().ensureActive()
+            outcome = safeAttempt(JsonObject(body - "reasoning"))
+            if (outcome is VlOutcome.Failure && outcome.httpCode != null) lastHttpFailure = outcome
+            if (outcome is VlOutcome.Failure && outcome.httpCode == 400) {
+                outcome = outcome.copy(retryable = true)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (outcome !is VlOutcome.Failure) return outcome
+        lastFailure = outcome
+        if (!outcome.retryable) break
+    }
+    val failure = checkNotNull(lastFailure)
+    val http = lastHttpFailure
+    val details = http?.let {
+        listOfNotNull("HTTP ${it.httpCode}", it.providerMessage ?: it.message).joinToString(": ")
+    }
+    return failure.copy(message = if (details != null) "MedLenX VL: $details" else failure.message)
 }
 
 private data class HttpResult(val code: Int, val isSuccessful: Boolean, val body: String)
