@@ -5,7 +5,7 @@ import json, re, sqlite3
 root = Path(__file__).resolve().parents[1] / 'app/src/main/java/com/medlenx/lab'
 read = lambda x: (root/x).read_text()
 client = read('data/remote/MedLenXVlClient.kt')
-for needle in ('google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free',
+for needle in ('openrouter/free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
                'https://openrouter.ai/api/v1/chat/completions', 'ImagePrep.bitmapUploadJpeg(bitmap)',
                'patient_info', 'prescription_date', 'data:image/jpeg;base64,$fullImage',
                'GeminiScanParser.parse(json, text)', 'Base64.NO_WRAP', 'delay(2500)',

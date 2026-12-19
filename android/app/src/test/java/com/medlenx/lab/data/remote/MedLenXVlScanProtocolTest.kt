@@ -17,9 +17,9 @@ import org.junit.Test
 
 class MedLenXVlScanProtocolTest {
     @Test fun payloadContainsOneFullImage() {
-        assertEquals("nvidia/nemotron-3.5-super-vl:free", MedLenXVlScanProtocol.FALLBACK_MODEL)
+        assertEquals("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", MedLenXVlScanProtocol.FALLBACK_MODEL)
         val body = MedLenXVlScanProtocol.requestBody("FULL")
-        assertEquals("google/gemma-4-31b-it:free", body.getValue("model").jsonPrimitive.content)
+        assertEquals("openrouter/free", body.getValue("model").jsonPrimitive.content)
         val message = body.getValue("messages").jsonArray.single().jsonObject
         assertEquals("user", message.getValue("role").jsonPrimitive.content)
         val parts = message.getValue("content").jsonArray

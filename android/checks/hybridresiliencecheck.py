@@ -40,7 +40,7 @@ client = read('data/remote/MedLenXVlClient.kt')
 build = (root/'app/build.gradle.kts').read_text()
 assert 'com.google.genai:google-genai-kotlin' not in build and 'com.google.ai.client.generativeai:generativeai' not in build
 assert 'implementation(libs.okhttp)' in build and 'OPENROUTER_API_KEY' in build
-for s in ['https://openrouter.ai/api/v1/chat/completions', 'google/gemma-4-31b-it:free', 'ImagePrep.bitmapUploadJpeg(bitmap)', 'data:image/jpeg;base64,$fullImage', 'GeminiScanParser.parse(json, text)']:
+for s in ['https://openrouter.ai/api/v1/chat/completions', 'openrouter/free', 'ImagePrep.bitmapUploadJpeg(bitmap)', 'data:image/jpeg;base64,$fullImage', 'GeminiScanParser.parse(json, text)']:
     assert s in client
 cloud = read('data/sync/ScanCloudFields.kt')
 upload = read('data/sync/UploadScanWorker.kt')
