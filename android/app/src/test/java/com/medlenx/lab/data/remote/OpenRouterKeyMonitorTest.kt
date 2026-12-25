@@ -9,12 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OpenRouterKeyMonitorTest {
-    @Test fun numberedSlotsAndLegacyFallbackKeepTheirIndices() {
-        assertEquals(listOf("legacy", "", "", "", ""), resolveConfiguredKeySlots(emptyList(), "legacy"))
-        val five = listOf("one", "two", "three", "four", "five")
-        assertEquals(five, resolveConfiguredKeySlots(five, "legacy"))
-        assertEquals(listOf("legacy", "two", "", "", "five"),
-            resolveConfiguredKeySlots(listOf(" ", "two", "", "", "five"), "legacy"))
+    @Test fun threeChannelsUseLegacyFallbackOnlyForFirst() {
+        assertEquals(listOf("legacy", "", ""), resolveConfiguredKeySlots(emptyList(), "legacy"))
+        assertEquals(listOf("one", "two", "three"),
+            resolveConfiguredKeySlots(listOf("one", "two", "three", "ignored", "ignored"), "legacy"))
+        assertEquals(listOf("legacy", "two", ""), resolveConfiguredKeySlots(listOf(" ", "two", ""), "legacy"))
     }
 
     @Test fun parsesQuotaLimitsAndExpiration() {
@@ -41,11 +40,20 @@ class OpenRouterKeyMonitorTest {
             KeyAvailability(1, KeyStatus.AVAILABLE, dailyRemaining = 5.0),
             KeyAvailability(2, KeyStatus.AVAILABLE, dailyRemaining = 20.0),
             KeyAvailability(3, KeyStatus.RATE_LIMITED, cooldownUntilEpochMs = 2000),
-            KeyAvailability(4, KeyStatus.UNCONFIGURED),
-            KeyAvailability(5, KeyStatus.UNKNOWN),
         )
-        assertEquals(listOf(2, 1, 5), orderKeySlots(slots, 0, 1000))
-        assertEquals(listOf(3, 2, 1, 5), orderKeySlots(slots, 3, 1000))
+        assertEquals(listOf(2, 1), orderKeySlots(slots, 0, 1000))
+        assertEquals(listOf(3, 2, 1), orderKeySlots(slots, 3, 1000))
+    }
+
+    @Test fun failoverCanReachTheThirdChannel() = runBlocking {
+        val attempts = mutableListOf<Int>()
+        val success = VlOutcome.Success(com.medlenx.lab.data.model.VlScanResult(), "{}")
+        val result = requestWithKeyFailover(listOf(1, 2, 3), true) { channel ->
+            attempts.add(channel)
+            if (channel < 3) VlOutcome.Failure("unavailable", keyFailover = true) else success
+        }
+        assertEquals(success, result)
+        assertEquals(listOf(1, 2, 3), attempts)
     }
 
     @Test fun keyFailoverStopsForDisabledAndNonKeyErrorsAndPreservesCancellation() = runBlocking {

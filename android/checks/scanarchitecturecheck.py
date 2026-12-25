@@ -5,6 +5,18 @@ import json, re, sqlite3
 root = Path(__file__).resolve().parents[1] / 'app/src/main/java/com/medlenx/lab'
 read = lambda x: (root/x).read_text()
 client = read('data/remote/MedLenXVlClient.kt')
+monitor = read('data/remote/OpenRouterKeyMonitor.kt')
+engine_ui = read('ui/screens/settings/VisionEngineCard.kt')
+graph = read('data/config/AppGraph.kt')
+build = (Path(__file__).resolve().parents[1] / 'app/build.gradle.kts').read_text()
+assert 'val openRouterKeys = (1..3)' in build
+assert 'BuildConfig.OPENROUTER_API_KEY_3' in graph and 'BuildConfig.OPENROUTER_API_KEY_4' not in graph
+assert '(0 until 3)' in monitor and 'it !in 0..3' in monitor and 'slot !in 0..3' in monitor
+for text in ('Vision Engine', 'Smart Routing', 'Primary Engine', 'Secondary Engine', 'Reserve Engine',
+             'Automatic Failover', 'Sync Status', 'LinearProgressIndicator'):
+    assert text in engine_ui, text
+for forbidden in ('"AI Key Pool', '"Slot ', '"API Key'):
+    assert forbidden not in engine_ui and forbidden not in read('ui/screens/settings/SettingsScreen.kt'), forbidden
 for needle in ('openrouter/free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
                'https://openrouter.ai/api/v1/chat/completions', 'ImagePrep.bitmapUploadJpeg(bitmap)',
                'patient_info', 'prescription_date', 'data:image/jpeg;base64,$fullImage',

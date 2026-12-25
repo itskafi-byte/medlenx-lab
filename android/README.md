@@ -111,7 +111,7 @@ a top-level JSON array, ~16 MB), `bd_locations.json`, `bd_geo.json`, `neml_list.
 
 ## API key handling
 
-Configure up to five keys using `OPENROUTER_API_KEY_1` through `OPENROUTER_API_KEY_5`
+Configure up to three keys using `OPENROUTER_API_KEY_1` through `OPENROUTER_API_KEY_3`
 in `android/local.properties` (git-ignored) or environment variables. If slot 1 is
 blank, `MEDLENX_VL_API_KEY` and then `OPENROUTER_API_KEY` are supported as legacy
 fallbacks. Rebuild after changing keys. Settings offers slot selection, availability

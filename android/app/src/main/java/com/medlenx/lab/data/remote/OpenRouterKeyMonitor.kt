@@ -36,13 +36,13 @@ data class KeyAvailability(
 
 /** No credentials are included in observable state, persisted preferences or errors. */
 class OpenRouterKeyMonitor(context: Context, keys: List<String>, httpClient: OkHttpClient, private val json: Json) {
-    private val keys = (0 until 5).map { keys.getOrNull(it)?.trim().orEmpty() }
+    private val keys = (0 until 3).map { keys.getOrNull(it)?.trim().orEmpty() }
     private val prefs = context.applicationContext.getSharedPreferences("vl_key_availability", Context.MODE_PRIVATE)
     private val client = httpClient.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
     private val mutableSlots = MutableStateFlow(this.keys.mapIndexed { i, key -> load(i + 1, key) })
     val slots: StateFlow<List<KeyAvailability>> = mutableSlots
-    private val mutableSelected = MutableStateFlow(prefs.getInt("selected", 0).coerceIn(0, 5).let {
-        if (it != 0 && this.keys[it - 1].isBlank()) 0 else it
+    private val mutableSelected = MutableStateFlow(prefs.getInt("selected", 0).let {
+        if (it !in 0..3 || (it != 0 && this.keys[it - 1].isBlank())) 0 else it
     })
     val selected: StateFlow<Int> = mutableSelected
     private val mutableFailover = MutableStateFlow(prefs.getBoolean("auto_failover", true))
@@ -50,7 +50,7 @@ class OpenRouterKeyMonitor(context: Context, keys: List<String>, httpClient: OkH
 
     internal fun key(slot: Int): String = keys.getOrNull(slot - 1).orEmpty()
     fun select(slot: Int) {
-        if (slot !in 0..5 || (slot != 0 && key(slot).isBlank())) return
+        if (slot !in 0..3 || (slot != 0 && key(slot).isBlank())) return
         mutableSelected.value = slot
         prefs.edit().putInt("selected", slot).apply()
     }
@@ -122,7 +122,7 @@ class OpenRouterKeyMonitor(context: Context, keys: List<String>, httpClient: OkH
 
 /** Numbered slot one overrides the legacy key; empty slots retain their indices. */
 internal fun resolveConfiguredKeySlots(numbered: List<String>, legacy: String): List<String> =
-    (0 until 5).map { index -> numbered.getOrNull(index)?.trim().orEmpty().ifBlank {
+    (0 until 3).map { index -> numbered.getOrNull(index)?.trim().orEmpty().ifBlank {
         if (index == 0) legacy.trim() else ""
     } }
 
@@ -156,7 +156,7 @@ internal fun parseKeyAvailability(json: Json, body: String, code: Int, slot: Int
 }
 
 internal fun orderKeySlots(slots: List<KeyAvailability>, selected: Int, now: Long = System.currentTimeMillis()): List<Int> {
-    val configured = slots.filter { it.status != KeyStatus.UNCONFIGURED }
+    val configured = slots.filter { it.slotIndex in 1..3 && it.status != KeyStatus.UNCONFIGURED }
     val sorted = configured.sortedWith(compareBy<KeyAvailability> {
         when {
             it.cooldownUntilEpochMs > now -> 3

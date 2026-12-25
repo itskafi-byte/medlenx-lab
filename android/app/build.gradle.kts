@@ -30,7 +30,7 @@ val medLenXVlKey: String = listOf(
     localProps.getProperty("OPENROUTER_API_KEY"), System.getenv("OPENROUTER_API_KEY"),
 ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
 // Numbered slots take precedence; a blank property still permits an environment value.
-val openRouterKeys = (1..5).map { index ->
+val openRouterKeys = (1..3).map { index ->
     val name = "OPENROUTER_API_KEY_$index"
     listOf(localProps.getProperty(name), System.getenv(name))
         .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()

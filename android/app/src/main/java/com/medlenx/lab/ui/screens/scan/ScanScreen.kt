@@ -491,8 +491,7 @@ private fun VerificationArea(state: ScanUiState) {
         }
 
         ScanPhase.NeedsKey -> MlxEmptyState(
-            message = "No MedLenX VL key configured. Add MEDLENX_VL_API_KEY to " +
-                "android/local.properties and rebuild to enable MedLenX VL.",
+            message = "No Vision Engine channel is configured. Contact your administrator to enable cloud inference.",
             icon = Icons.Filled.FileUpload,
         )
 

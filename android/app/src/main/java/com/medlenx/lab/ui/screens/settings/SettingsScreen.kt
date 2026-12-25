@@ -35,9 +35,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material3.Switch
 import androidx.compose.material3.AlertDialog
-import com.medlenx.lab.data.remote.KeyStatus
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -138,44 +136,15 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(MlxD.SectionGap),
     ) {
-        MlxCard {
-            Text("AI Key Pool (MedLenX VL)", style = MlxType.PanelTitle, color = Mlx.Text900)
-            TextButton(onClick = { vm.selectKeySlot(0) }) {
-                Text(if (selectedKeySlot == 0) "✓ Auto (Best)" else "Auto (Best)")
-            }
-            keySlots.forEach { slot ->
-                val configured = slot.status != KeyStatus.UNCONFIGURED
-                val (badge, color) = when (slot.status) {
-                    KeyStatus.AVAILABLE -> "✓ Available" to Color(0xFF16803C)
-                    KeyStatus.RATE_LIMITED -> "◷ Cooldown / 429" to Color(0xFFAD6800)
-                    KeyStatus.EXPIRED -> "✕ Expired" to Color(0xFFB3261E)
-                    KeyStatus.INVALID -> "✕ Invalid" to Color(0xFFB3261E)
-                    KeyStatus.UNCONFIGURED -> "● Not set" to Color.Gray
-                    KeyStatus.UNKNOWN -> "● Unknown" to Color.Gray
-                }
-                val balance = slot.limitRemaining?.let { "\$" + String.format(java.util.Locale.US, "%.2f", it) } ?: "—"
-                val limit = slot.limit?.let { "\$" + String.format(java.util.Locale.US, "%.2f", it) } ?: "—"
-                val daily = if (slot.dailyRemaining != null && slot.dailyLimit != null)
-                    "${slot.dailyRemaining.toInt()} / ${slot.dailyLimit.toInt()} left" else "—"
-                TextButton(onClick = { vm.selectKeySlot(slot.slotIndex) }, enabled = configured) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text((if (selectedKeySlot == slot.slotIndex) "✓ " else "") + "Slot ${slot.slotIndex}")
-                        Text(badge, color = color, style = MlxType.Meta)
-                        Text("Balance: $balance / $limit · Daily: $daily", style = MlxType.Meta)
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-failover", modifier = Modifier.weight(1f))
-                Switch(checked = keyAutoFailover, onCheckedChange = vm::setKeyAutoFailover)
-            }
-            OutlinedButton(onClick = vm::refreshKeyAvailability, enabled = !vm.refreshingKeys) {
-                Text(if (vm.refreshingKeys) "Refreshing…" else "Refresh Availability")
-            }
-            val lastChecked = keySlots.maxOfOrNull { it.lastCheckedEpochMs } ?: 0L
-            Text(if (lastChecked == 0L) "Last checked: —" else "Last checked: " +
-                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastChecked)), style = MlxType.Meta)
-        }
+        VisionEngineCard(
+            channels = keySlots,
+            selected = selectedKeySlot,
+            autoFailover = keyAutoFailover,
+            refreshing = vm.refreshingKeys,
+            onSelect = vm::selectKeySlot,
+            onAutoFailover = vm::setKeyAutoFailover,
+            onRefresh = vm::refreshKeyAvailability,
+        )
         MlxCard {
             Text(
                 text = "Enterprise Settings & Officer Profile",

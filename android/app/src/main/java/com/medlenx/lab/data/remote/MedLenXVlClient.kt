@@ -53,7 +53,7 @@ class MedLenXVlClient(
     private val keyMonitor: OpenRouterKeyMonitor? = null,
 ) {
     private fun redact(value: String, activeKey: String = apiKey): String {
-        val keys = (1..5).mapNotNull { keyMonitor?.key(it) } + listOf(apiKey, activeKey)
+        val keys = (1..3).mapNotNull { keyMonitor?.key(it) } + listOf(apiKey, activeKey)
         val withoutKey = keys.filter { it.isNotBlank() }.sortedByDescending { it.length }.fold(value) { text, key -> text.replace(key, "[REDACTED]") }
         val providerName = SERVICE_URL.substringAfter("https://").substringBefore('.')
         return withoutKey.replace(providerName, "MedLenX VL", ignoreCase = true)
@@ -70,10 +70,9 @@ class MedLenXVlClient(
             if (monitor == null) {
                 requestWithFallback(payload) { modelPayload -> requestModel(modelPayload) }
             } else {
-                val selected = monitor.selected.value
                 val slots = monitor.orderedSlots()
-                if (slots.isEmpty()) return@withContext VlOutcome.Failure("All configured AI keys are cooling down. Try again shortly.", retryable = true)
-                requestWithKeyFailover(slots, selected == 0 || monitor.autoFailover.value) { slot ->
+                if (slots.isEmpty()) return@withContext VlOutcome.Failure("All configured Vision Engine channels are cooling down. Try again shortly.", retryable = true)
+                requestWithKeyFailover(slots, monitor.autoFailover.value) { slot ->
                     requestWithFallback(payload) { modelPayload ->
                         val result = requestModel(modelPayload, monitor.key(slot))
                         if (result is VlOutcome.Failure && result.httpCode == 429) monitor.markRateLimited(slot)

@@ -74,7 +74,7 @@ class AppGraph private constructor(
             val json = MedLenXVlClient.defaultJson()
             val db = MedLenXDatabase.get(appContext)
             val keys = resolveConfiguredKeySlots(listOf(BuildConfig.OPENROUTER_API_KEY_1, BuildConfig.OPENROUTER_API_KEY_2,
-                BuildConfig.OPENROUTER_API_KEY_3, BuildConfig.OPENROUTER_API_KEY_4, BuildConfig.OPENROUTER_API_KEY_5),
+                BuildConfig.OPENROUTER_API_KEY_3),
                 BuildConfig.MEDLENX_VL_API_KEY)
             val httpClient = MedLenXVlClient.defaultHttpClient()
             val keyMonitor = OpenRouterKeyMonitor(appContext, keys, httpClient, json)
