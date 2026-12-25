@@ -71,7 +71,9 @@ class MedLenXVlFallbackHttpTest {
         for ((code, message) in listOf(401 to "secret-test-key invalid", 402 to "credit exhausted", 429 to "free-models-per-day exhausted")) {
             val (result, requests) = runResponses(listOf(code to """{"error":{"message":${JsonPrimitive(message)}}}"""))
             assertEquals(1, requests.size)
-            val text = (result as VlOutcome.Failure).message
+            val failure = result as VlOutcome.Failure
+            assertEquals(code != 402, failure.keyFailover)
+            val text = failure.message
             assertTrue(text.contains("HTTP $code"))
             assertFalse(text.contains("secret-test-key"))
             if (code == 429) assertTrue(text.contains("free-models-per-day"))

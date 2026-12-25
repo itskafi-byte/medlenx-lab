@@ -1,6 +1,7 @@
 package com.medlenx.lab.data.config
 
 import android.content.Context
+import com.medlenx.lab.BuildConfig
 import androidx.room.withTransaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +12,8 @@ import com.medlenx.lab.data.local.MedLenXDatabase
 import com.medlenx.lab.data.local.ProfileDao
 import com.medlenx.lab.data.sync.FieldSyncScheduler
 import com.medlenx.lab.data.remote.MedLenXVlClient
+import com.medlenx.lab.data.remote.OpenRouterKeyMonitor
+import com.medlenx.lab.data.remote.resolveConfiguredKeySlots
 import com.medlenx.lab.data.repo.DeviceStateRepository
 import com.medlenx.lab.data.repo.NetworkConnectivityObserver
 import com.medlenx.lab.data.repo.LocationRepository
@@ -33,6 +36,7 @@ class AppGraph private constructor(
     val database: MedLenXDatabase,
     val catalogue: AssetCatalogue,
     val vlClient: MedLenXVlClient,
+    val keyMonitor: OpenRouterKeyMonitor,
     val networkObserver: NetworkConnectivityObserver,
     val deviceState: DeviceStateRepository,
     val locationRepository: LocationRepository,
@@ -69,9 +73,15 @@ class AppGraph private constructor(
             val appContext = context.applicationContext
             val json = MedLenXVlClient.defaultJson()
             val db = MedLenXDatabase.get(appContext)
+            val keys = resolveConfiguredKeySlots(listOf(BuildConfig.OPENROUTER_API_KEY_1, BuildConfig.OPENROUTER_API_KEY_2,
+                BuildConfig.OPENROUTER_API_KEY_3, BuildConfig.OPENROUTER_API_KEY_4, BuildConfig.OPENROUTER_API_KEY_5),
+                BuildConfig.MEDLENX_VL_API_KEY)
+            val httpClient = MedLenXVlClient.defaultHttpClient()
+            val keyMonitor = OpenRouterKeyMonitor(appContext, keys, httpClient, json)
             val vlClient = MedLenXVlClient(
-                httpClient = MedLenXVlClient.defaultHttpClient(),
+                httpClient = httpClient,
                 json = json,
+                keyMonitor = keyMonitor,
             )
             val catalogue = AssetCatalogue(appContext, json, db.medexDao()) { block ->
                 db.withTransaction { block() }
@@ -82,6 +92,7 @@ class AppGraph private constructor(
                 database = db,
                 catalogue = catalogue,
                 vlClient = vlClient,
+                keyMonitor = keyMonitor,
                 networkObserver = networkObserver,
                 deviceState = DeviceStateRepository(
                     networkObserver = networkObserver,

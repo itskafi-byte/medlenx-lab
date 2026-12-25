@@ -40,6 +40,7 @@ sealed class VlOutcome {
         val httpCode: Int? = null,
         val providerMessage: String? = null,
         val reasoningRejected: Boolean = false,
+        val keyFailover: Boolean = false,
     ) : VlOutcome()
     data object NoKey : VlOutcome()
 }
@@ -49,13 +50,15 @@ class MedLenXVlClient(
     private val httpClient: OkHttpClient,
     private val json: Json,
     private val apiKey: String = BuildConfig.MEDLENX_VL_API_KEY,
+    private val keyMonitor: OpenRouterKeyMonitor? = null,
 ) {
-    private fun redact(value: String): String {
-        val withoutKey = if (apiKey.isBlank()) value else value.replace(apiKey, "[REDACTED]")
+    private fun redact(value: String, activeKey: String = apiKey): String {
+        val keys = (1..5).mapNotNull { keyMonitor?.key(it) } + listOf(apiKey, activeKey)
+        val withoutKey = keys.filter { it.isNotBlank() }.sortedByDescending { it.length }.fold(value) { text, key -> text.replace(key, "[REDACTED]") }
         val providerName = SERVICE_URL.substringAfter("https://").substringBefore('.')
         return withoutKey.replace(providerName, "MedLenX VL", ignoreCase = true)
     }
-    val hasKey get() = apiKey.isNotBlank()
+    val hasKey get() = keyMonitor?.hasConfiguredKeys() ?: apiKey.isNotBlank()
     val displayName get() = "MedLenX VL"
 
     suspend fun scanPrescription(bitmap: Bitmap): VlOutcome = withContext(Dispatchers.IO) {
@@ -63,7 +66,22 @@ class MedLenXVlClient(
         try {
             val fullImage = Base64.encodeToString(ImagePrep.bitmapUploadJpeg(bitmap), Base64.NO_WRAP)
             val payload = MedLenXVlScanProtocol.requestBody(fullImage)
-            requestWithFallback(payload) { modelPayload -> requestModel(modelPayload) }
+            val monitor = keyMonitor
+            if (monitor == null) {
+                requestWithFallback(payload) { modelPayload -> requestModel(modelPayload) }
+            } else {
+                val selected = monitor.selected.value
+                val slots = monitor.orderedSlots()
+                if (slots.isEmpty()) return@withContext VlOutcome.Failure("All configured AI keys are cooling down. Try again shortly.", retryable = true)
+                requestWithKeyFailover(slots, selected == 0 || monitor.autoFailover.value) { slot ->
+                    requestWithFallback(payload) { modelPayload ->
+                        val result = requestModel(modelPayload, monitor.key(slot))
+                        if (result is VlOutcome.Failure && result.httpCode == 429) monitor.markRateLimited(slot)
+                        if (result is VlOutcome.Failure && result.httpCode == 401) monitor.markInvalid(slot)
+                        result
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: OutOfMemoryError) {
@@ -76,11 +94,11 @@ class MedLenXVlClient(
         }
     }
 
-    internal suspend fun requestModel(payload: JsonObject): VlOutcome {
+    internal suspend fun requestModel(payload: JsonObject, slotKey: String = apiKey): VlOutcome {
         try {
             val request = Request.Builder()
                 .url(SERVICE_URL)
-                .header("Authorization", "Bearer $apiKey")
+                .header("Authorization", "Bearer $slotKey")
                 .header("HTTP-Referer", "https://medlenx.com")
                 .header("X-Title", "MedLenX Lab")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -91,7 +109,7 @@ class MedLenXVlClient(
                 // Redact before trimming so a key cannot be exposed by truncation.
                 val rawProviderMessage = MedLenXVlErrors.providerMessage(json, response.body)
                 val providerMessage = rawProviderMessage
-                    ?.let(::redact)?.replace(Regex("\\s+"), " ")?.trim()?.take(140)?.takeIf { it.isNotEmpty() }
+                    ?.let { redact(it, slotKey) }?.replace(Regex("\\s+"), " ")?.trim()?.take(140)?.takeIf { it.isNotEmpty() }
                 val dailyLimit = response.code == 429 &&
                     rawProviderMessage?.contains("free-models-per-day", ignoreCase = true) == true
                 val retryable = response.code in setOf(404, 408, 429, 500, 502, 503, 504) && !dailyLimit
@@ -103,6 +121,7 @@ class MedLenXVlClient(
                     providerMessage = providerMessage,
                     reasoningRejected = response.code == 400 &&
                         rawProviderMessage?.contains("reasoning", ignoreCase = true) == true,
+                    keyFailover = response.code == 401 || dailyLimit,
                 )
             }
             return try {
@@ -120,7 +139,7 @@ class MedLenXVlClient(
             Log.e("MedLenXVlScan", "Network request failed")
             return VlOutcome.Failure("MedLenX VL network request failed.", retryable = true)
         } catch (e: Exception) {
-            val message = redact(e.localizedMessage ?: e.toString())
+            val message = redact(e.localizedMessage ?: e.toString(), slotKey)
             Log.e("MedLenXVlScan", "API Error: $message")
             return VlOutcome.Failure(message)
         }
@@ -177,6 +196,21 @@ internal object MedLenXVlScanProtocol {
     }
 }
 
+/** Account-wide failures may advance to another configured slot; other failures do not. */
+internal suspend fun requestWithKeyFailover(
+    slots: List<Int>, enabled: Boolean, attempt: suspend (Int) -> VlOutcome,
+): VlOutcome {
+    var last: VlOutcome = VlOutcome.NoKey
+    for (slot in slots) {
+        currentCoroutineContext().ensureActive()
+        val outcome = attempt(slot)
+        currentCoroutineContext().ensureActive()
+        last = outcome
+        if (outcome !is VlOutcome.Failure || !outcome.keyFailover || !enabled) return outcome
+    }
+    return last
+}
+
 /** Try the ordered models with the same image, stopping on account errors or cancellation. */
 internal suspend fun requestWithFallback(
     payload: JsonObject,
@@ -220,10 +254,10 @@ internal suspend fun requestWithFallback(
     return failure.copy(message = if (details != null) "MedLenX VL: $details" else failure.message)
 }
 
-private data class HttpResult(val code: Int, val isSuccessful: Boolean, val body: String)
+internal data class HttpResult(val code: Int, val isSuccessful: Boolean, val body: String)
 
 /** Close the response and cancel the underlying request when the coroutine is cancelled. */
-private suspend fun Call.awaitBody(): HttpResult = suspendCancellableCoroutine { continuation ->
+internal suspend fun Call.awaitBody(): HttpResult = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {

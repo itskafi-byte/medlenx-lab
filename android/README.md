@@ -82,7 +82,7 @@ whether Studio accepts AGP 9.3.2 as-is. If it does not:
 ```bash
 cd android
 cp local.properties.example local.properties
-# set sdk.dir, and MEDLENX_VL_API_KEY for scanning
+# set sdk.dir and the numbered OpenRouter key variables locally for scanning
 ./gradlew assembleDebug      # or: open this folder in Android Studio
 ```
 
@@ -111,14 +111,18 @@ a top-level JSON array, ~16 MB), `bd_locations.json`, `bd_geo.json`, `neml_list.
 
 ## API key handling
 
-`MEDLENX_VL_API_KEY` is read from `android/local.properties` (git-ignored) or the
-same-named environment variable and compiled into `BuildConfig`. Obtain a model-service
-API key and configure it locally; do not paste it into chat or version control.
+Configure up to five keys using `OPENROUTER_API_KEY_1` through `OPENROUTER_API_KEY_5`
+in `android/local.properties` (git-ignored) or environment variables. If slot 1 is
+blank, `MEDLENX_VL_API_KEY` and then `OPENROUTER_API_KEY` are supported as legacy
+fallbacks. Rebuild after changing keys. Settings offers slot selection, availability
+refresh and automatic account-level failover. Quota results and short key fingerprints
+are cached locally; raw keys are not stored in that cache. Do not paste keys into chat
+or version control.
 
 **The key is extractable from the APK.** Restrict and rate-limit it; use a backend
 proxy before public distribution. This prototype uses OkHttp to call the model-routing service directly.
 
-One full prescription image is resized to a maximum 1280-pixel edge without upscaling and JPEG-compressed at quality 78, then sent through MedLenX VL. The app tries the five free models listed above in order, with a cancellable one-second pause between retryable failures. Authentication errors, account credit errors, and the daily free-model limit stop the chain. A reasoning-parameter rejection is retried once without that parameter on the same model. This does not guarantee rate-limit recovery; model availability and image support require live verification. The original local capture remains unchanged. The image can contain patient identifiers even though the requested output is masked. A trimmed provider error message may be shown with the API key redacted; it may still contain sensitive information.
+One full prescription image is resized to a maximum 1280-pixel edge without upscaling and JPEG-compressed at quality 78, then sent through MedLenX VL. The app tries the five free models listed above in order, with a cancellable one-second pause between retryable failures. Authentication errors and the daily free-model limit stop the current key’s model chain and may advance to another key; account credit errors stop the scan. A reasoning-parameter rejection is retried once without that parameter on the same model. This does not guarantee rate-limit recovery; model availability and image support require live verification. The original local capture remains unchanged. The image can contain patient identifiers even though the requested output is masked. A trimmed provider error message may be shown with the API key redacted; it may still contain sensitive information.
 
 Queued scans, including older rows with line-selection data, reopen for explicit full-image extraction when online; they are not silently submitted. Prescription dates and MedEx IDs are included in new cloud
 uploads. ISO dates also get a UTC-midnight timestamp; the original date text is
@@ -159,4 +163,4 @@ Review the current defense guide and Firestore rules for isolation and recovery 
 
 On entering the scan workspace the app requests fine/coarse permission once per screen session; capture still works when denied. After a capture or gallery pick, photo EXIF GPS is preferred, then a recent cached device location (at most five minutes old), then a cancellable fresh fix with a bounded wait. Manual refresh requests a fresh fix. A nearest bundled district centroid is only an estimate, not a district boundary. When online, Android Geocoder provides possible locality names; unsupported, conflicting, or unavailable results must be reviewed manually. The bundled geo file has no upazila or territory coordinates, and the officer profile has no upazila field, so offline upazila remains blank unless manually entered; an assigned profile territory is used only when listed for the estimated district. Manually edited fields are preserved by automatic updates; explicit refresh can overwrite them. Geocoding may disclose coordinates to the system provider. Test permission denial, approximate location, indoors, offline, photo EXIF, competing manual edits, and both old and new Android versions on device.
 
-`MEDLENX_VL_API_KEY` is the preferred configuration name; the legacy `OPENROUTER_API_KEY` remains a silent fallback. The actual routing endpoint remains OpenRouter.
+The numbered configuration variables take precedence over the legacy slot-one names. The actual routing endpoint remains OpenRouter.

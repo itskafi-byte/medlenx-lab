@@ -56,6 +56,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
     private val profileDao = app.graph.profileDao
 
+    private val keyMonitor = app.graph.keyMonitor
+    val keySlots = keyMonitor.slots
+    val selectedKeySlot = keyMonitor.selected
+    val keyAutoFailover = keyMonitor.autoFailover
+    var refreshingKeys by mutableStateOf(false)
+        private set
+    private var lastRefreshStarted = 0L
+    fun selectKeySlot(slot: Int) = keyMonitor.select(slot)
+    fun setKeyAutoFailover(enabled: Boolean) = keyMonitor.setAutoFailover(enabled)
+    fun refreshKeyAvailability() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (refreshingKeys || (lastRefreshStarted != 0L && now - lastRefreshStarted < 2_000L)) return
+        lastRefreshStarted = now
+        refreshingKeys = true
+        viewModelScope.launch {
+            try { keyMonitor.refresh() }
+            finally { refreshingKeys = false }
+        }
+    }
+
     private val targetPrefs = application.getSharedPreferences(DailyTargetSettings.PREFERENCES + "_" + UserCaptureFiles.key(currentUid), Context.MODE_PRIVATE)
     var dailyTarget by mutableStateOf(targetPrefs.getInt(DailyTargetSettings.KEY, DailyTargetSettings.DEFAULT).toString())
         private set

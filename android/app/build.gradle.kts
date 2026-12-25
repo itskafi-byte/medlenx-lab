@@ -29,6 +29,14 @@ val medLenXVlKey: String = listOf(
     localProps.getProperty("MEDLENX_VL_API_KEY"), System.getenv("MEDLENX_VL_API_KEY"),
     localProps.getProperty("OPENROUTER_API_KEY"), System.getenv("OPENROUTER_API_KEY"),
 ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+// Numbered slots take precedence; a blank property still permits an environment value.
+val openRouterKeys = (1..5).map { index ->
+    val name = "OPENROUTER_API_KEY_$index"
+    listOf(localProps.getProperty(name), System.getenv(name))
+        .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+}
+fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+    .replace("\n", "\\n").replace("\r", "\\r") + "\""
 val firebaseApiKey = secret("FIREBASE_API_KEY")
 val firebaseAppId = secret("FIREBASE_APP_ID")
 val firebaseProjectId = secret("FIREBASE_PROJECT_ID")
@@ -61,7 +69,10 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "MEDLENX_VL_API_KEY", "\"$medLenXVlKey\"")
+        buildConfigField("String", "MEDLENX_VL_API_KEY", buildConfigString(medLenXVlKey))
+        openRouterKeys.forEachIndexed { index, value ->
+            buildConfigField("String", "OPENROUTER_API_KEY_${index + 1}", buildConfigString(value))
+        }
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
         buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
