@@ -2,9 +2,17 @@
 #   sdk.dir is written automatically by Android Studio.
 sdk.dir=/absolute/path/to/Android/sdk
 
-# MedLenX VL API key; also accepted as MEDLENX_VL_API_KEY environment variable.
-# WARNING: compiled into the APK and extractable. Use a rate-limited key.
-MEDLENX_VL_API_KEY=your-api-key
+# Vision Engine channels (also accepted as environment variables).
+# WARNING: these values are compiled into the APK and extractable. Use rate-limited keys.
+# Primary Engine
+OPENROUTER_API_KEY_1=
+# Secondary Engine
+OPENROUTER_API_KEY_2=
+# Reserve Engine
+OPENROUTER_API_KEY_3=
+
+# Optional legacy fallback for Channel 1 when OPENROUTER_API_KEY_1 is blank.
+MEDLENX_VL_API_KEY=
 
 # OPTIONAL - Mapbox public access token - https://console.mapbox.com/account/access-tokens/
 # Also accepted as the MAPBOX_ACCESS_TOKEN environment variable.
